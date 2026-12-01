@@ -529,3 +529,28 @@ classes are therefore not a clean test of this specification.
 - Fixed list of the owner's examples, reported and never used for tuning:
   Kyle Pitts, Ja'Marr Chase, DeVonta Smith, Jaylen Waddle, Tutu Atwell,
   Justin Jefferson, Brock Bowers, Jayden Daniels.
+
+### PG-015 amendment (2026-12-01, after the first walk-forward fit)
+
+- Grade anchor. With `A_pos` at the rank-1 scout expectation, QBs filled the
+  top tiers (24 of 151 QBs Elite or better against 21 of 427 WRs), because
+  QBs often hold the overall rank 1 and TEs almost never do. The grade map
+  now uses `G_pos`, the 99th percentile of the training scout expectation
+  at the position: `grade = 4 * (1 - exp(-2 * E / G_pos))`. The quantile was
+  chosen for about one Generational player a class (14 in classes
+  2014-2026), not for named players. The adjustment cap still uses `A_pos`.
+- The map is presentation only. The prospective test compares `E` with the
+  scout prior on `y`, so this change does not touch it.
+- Known effect: high-ranked TEs grade highest of all positions (Pitts 3.73,
+  Ebron 3.72, Howard 3.67, Hockenson 3.66), and three of those four became
+  contributors. Mature Generational players (7) became starters at 43%,
+  against 47% for Elite (47). The scale says "best for the position", not
+  "most likely to hit"; the starter and elite chances say the second.
+- First walk-forward record (exploratory, classes 2014-2022, 711 players):
+  RMSE 0.383 against 0.388 for the scout prior; the model wins in 99.4% of
+  class resamples and 7 of 9 classes; Brier starter 0.0881 against 0.0891,
+  elite 0.0464 against 0.0471; Spearman rises at every position (QB 0.45 to
+  0.47, RB 0.54 to 0.55, WR 0.44 to 0.47, TE 0.40 to 0.44).
+- PG-014 (percentile scale, league-specific score) and the PG-013 grade
+  engines are retired. PG-011 stays the record of the league-specific
+  pre-draft evaluation.

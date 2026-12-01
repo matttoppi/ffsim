@@ -1,4 +1,4 @@
-"""Self-contained HTML view of a board document (PG-013).
+"""Self-contained HTML view of a board document (PG-013, PG-015).
 
 The page embeds the board JSON and renders it with a small script: no
 network access and no external files. `__FROZEN_LABEL__` is replaced by the
@@ -107,41 +107,38 @@ __STYLE__</style>
 </header>
 <section class="notes" aria-label="How to read this board">
   <ul>
-    <li><strong>Grade</strong>: chance to become a starter (two seasons at starter tier or better in years 1-4) and an elite player, in the selected league. It comes from the pre-draft model (PG-011): the big-board rank plus college production and age.</li>
-    <li><strong>Grade out of 4 and tier</strong>: the starter chance plus the elite chance, placed among the as-issued grades of past drafted QB/RB/WR/TE in the same league. 4.0 is above every past prospect. Open "Tiers" below for how past players in each tier turned out.</li>
-    <li><strong>Projected pick</strong>: the median and 80% range of the NFL pick for this big-board rank, from ESPN pre-draft ranks and actual picks (2014-2026 classes).</li>
-    <li><strong>Draft capital</strong> columns: the post-draft model, averaged over the projected range and at fixed picks. Use them after the draft or to see what a reach or a fall would mean.</li>
-    <li><strong>Sub-grades</strong> (open a row): percentiles against past drafted prospects at the position. They describe the player. The pre-draft model already uses the rank, age, and production; size and athletic results are not model inputs.</li>
-    <li>QB and TE elite chances barely change with rank: past classes hold only 6 to 11 elite QBs and TEs, so the model stays near the base rate. Rank QBs and TEs by the starter chance.</li>
-    <li>Age needs a birth date. ESPN does not give one, so age is missing unless a supplement file adds it; the model then uses the median age of past prospects.</li>
-    <li class="caution">The models were fit on final April rankings. Rankings before the draft season move more, so early grades and ranges are less certain than shown. The current college season is incomplete.</li>
+    <li><strong>Grade</strong> (out of 4, two decimals): how good the prospect is for his position, against the best past prospects at that position. It does not depend on league settings. Open "Tiers" for how past players in each tier turned out.</li>
+    <li><strong>Scout</strong> is the grade from ESPN's pre-draft rank alone. <strong>College</strong> is how much college production and age move it (capped, and shrunk toward zero when the evidence is weak).</li>
+    <li><strong>Starter</strong> and <strong>Elite</strong>: the chance that the player's second-best season in NFL years 1-4 reaches the starter line (top 12 QB/TE, top 24 RB/WR) or the elite line (top 6 QB/TE, top 12 RB/WR), PPR points per game.</li>
+    <li><strong>Projected pick</strong>: median and 80% range of the NFL pick for this rank. <strong>Draft capital</strong>: the grade from the pick alone, over the projected range and at fixed picks. Use it to see what a reach or a fall would mean.</li>
+    <li><strong>Sub-grades</strong> (open a row): percentiles against past drafted prospects at the position. Size and the 40-yard time are descriptive only.</li>
+    <li>Age needs a birth date. ESPN does not give one, so age is missing unless a supplement adds it; the model then uses the median age.</li>
+    <li class="caution">The method was chosen on classes 2014-2022; its first clean test is the 2023 class in February 2027. The model was fit on final April rankings, so December grades and ranges are less certain than shown.</li>
   </ul>
 </section>
 <div class="controls">
-  <div class="segmented" role="group" aria-label="League" id="formats"></div>
   <div class="segmented" role="group" aria-label="Position" id="positions"></div>
 </div>
-<details class="tier-key" id="tier-key"><summary>Tiers: how past players in each tier turned out</summary>
+<details class="tier-key"><summary>Tiers: how past players in each tier turned out</summary>
   <div class="table-wrap" style="margin-top:8px">
   <table class="tiers">
     <thead><tr><th class="left">Tier</th><th>Grade from</th><th>Past players</th><th>Starter: predicted</th><th>Starter: observed</th><th>Elite: predicted</th><th>Elite: observed</th></tr></thead>
     <tbody id="tier-rows"></tbody>
   </table>
   </div>
-  <p class="meta">Classes with four complete seasons (2014-2022), as-issued grades. Predicted is the mean chance the model gave; observed is what happened.</p>
+  <p class="meta">Classes with four complete seasons, as-issued grades. Predicted is the mean chance the model gave; observed is what happened.</p>
 </details>
 <div class="table-wrap">
 <table>
   <thead>
     <tr class="group-row">
-      <th colspan="4"></th><th colspan="4" class="span">Pre-draft grade</th>
-      <th colspan="5" class="span hide-narrow">Draft capital only: starter chance</th>
+      <th colspan="4"></th><th colspan="6" class="span">Pre-draft grade</th>
+      <th colspan="5" class="span hide-narrow">Draft capital only: grade</th>
     </tr>
     <tr>
-      <th class="left">Rank</th><th class="left">Player</th><th class="left">Pos</th>
-      <th>Projected pick</th><th>Grade</th><th class="left">Tier</th><th>Starter</th><th>Elite</th>
-      <th class="hide-narrow">Over range</th>
-      <th class="hide-narrow">At pick 10</th><th class="hide-narrow">32</th><th class="hide-narrow">64</th><th class="hide-narrow">100</th>
+      <th class="left">Rank</th><th class="left">Player</th><th class="left">Pos</th><th>Projected pick</th>
+      <th>Scout</th><th>College</th><th>Grade</th><th class="left">Tier</th><th>Starter</th><th>Elite</th>
+      <th class="hide-narrow">Over range</th><th class="hide-narrow">At pick 10</th><th class="hide-narrow">32</th><th class="hide-narrow">64</th><th class="hide-narrow">100</th>
     </tr>
   </thead>
   <tbody id="rows"></tbody>
@@ -153,9 +150,10 @@ __STYLE__</style>
 <script>
 const doc = JSON.parse(document.getElementById("board-data").textContent);
 const board = doc.board;
-const state = { format: board.formats[0].format_id, position: "All", open: new Set() };
+const state = { position: "All", open: new Set() };
 const pct = (p) => p == null ? "–" : p === 0 ? "0%" : (p < 0.005 ? "<1%" : Math.round(p * 100) + "%");
 const esc = (s) => String(s ?? "").replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
+const signed = (v) => (v > 0 ? "+" : "") + v.toFixed(2);
 const fmtValue = (input, v) => {
   if (v == null) return '<span class="missing">missing</span>';
   if (input.includes("share")) return (v * 100).toFixed(1) + "%";
@@ -169,20 +167,20 @@ document.getElementById("title").innerHTML = esc(`${board.draft_year} pre-draft 
 document.getElementById("meta").textContent =
   `As of ${board.as_of} · Rankings: ${board.sources.prospects.source}, snapshot ${board.sources.prospects.snapshot_date} · ${doc.prospects.length} QB/RB/WR/TE prospects`;
 
-function segmented(id, items, key) {
-  const root = document.getElementById(id);
-  root.innerHTML = items.map(([value, label]) =>
-    `<button type="button" data-value="${esc(value)}" aria-pressed="${state[key] === value}">${esc(label)}</button>`).join("");
-  root.onclick = (event) => {
-    const button = event.target.closest("button");
-    if (!button) return;
-    state[key] = button.dataset.value;
-    root.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.value === state[key]));
-    draw();
-  };
-}
-segmented("formats", board.formats.map((f) => [f.format_id, f.league_name]), "format");
-segmented("positions", ["All", "QB", "RB", "WR", "TE"].map((p) => [p, p]), "position");
+const positions = document.getElementById("positions");
+positions.innerHTML = ["All", "QB", "RB", "WR", "TE"].map((p) =>
+  `<button type="button" data-value="${p}" aria-pressed="${state.position === p}">${p}</button>`).join("");
+positions.onclick = (event) => {
+  const button = event.target.closest("button");
+  if (!button) return;
+  state.position = button.dataset.value;
+  positions.querySelectorAll("button").forEach((b) => b.setAttribute("aria-pressed", b.dataset.value === state.position));
+  draw();
+};
+
+document.getElementById("tier-rows").innerHTML = board.tiers.map((t) => `
+  <tr><td class="left"><span class="badge-tier grade-tier-${esc(t.tier)}">${esc(t.tier)}</span></td><td>${t.lowest_grade == null ? "–" : t.lowest_grade.toFixed(2)}</td><td>${t.players}</td>
+  <td>${pct(t.predicted_starter)}</td><td>${pct(t.starter_rate)}</td><td>${pct(t.predicted_elite)}</td><td>${pct(t.elite_rate)}</td></tr>`).join("");
 
 function subgradeBlock(prospect) {
   return Object.entries(groupNames).map(([group, name]) => {
@@ -202,55 +200,42 @@ function subgradeBlock(prospect) {
 }
 
 function similarBlock(prospect) {
-  const rows = prospect.similar.map((s) => {
-    const tier = s.outcome[state.format] || "none";
-    const issued = (s.as_issued || {})[state.format];
-    return `<tr><td class="left">${esc(s.name)}</td><td>${s.draft_class}</td><td>${s.board_rank}</td><td>${s.overall_pick}</td>
-      <td>${issued ? issued.grade.toFixed(1) : "–"}</td><td class="left">${issued ? esc(issued.tier) : "–"}</td>
-      <td class="left tier-${esc(tier)}">${esc(tier)}</td></tr>`;
-  }).join("");
+  const rows = prospect.similar.map((s) => `<tr><td class="left">${esc(s.name)}</td><td>${s.draft_class}</td><td>${s.board_rank}</td><td>${s.overall_pick}</td>
+      <td>${s.grade == null ? "–" : s.grade.toFixed(2)}</td><td class="left">${esc(s.tier || "–")}</td>
+      <td class="left tier-${esc(s.outcome_tier)}">${esc(s.outcome_tier || "–")}</td></tr>`).join("");
   return `<table class="similar"><thead><tr><th class="left">Player</th><th>Class</th><th>Rank</th><th>Pick</th><th>Grade</th><th class="left">Tier</th><th class="left">Outcome</th></tr></thead><tbody>${rows}</tbody></table>`;
 }
 
-function drawTiers() {
-  const scale = board.grade_scale;
-  const key = document.getElementById("tier-key");
-  if (!scale) { key.hidden = true; return; }
-  const floors = Object.fromEntries(scale.tiers.map((t) => [t.tier, t.lowest_grade]));
-  document.getElementById("tier-rows").innerHTML = scale.hit_rates.filter((t) => t.format_id === state.format).map((t) => `
-    <tr><td class="left"><span class="badge-tier grade-tier-${esc(t.tier)}">${esc(t.tier)}</span></td><td>${floors[t.tier].toFixed(2)}</td><td>${t.players}</td>
-    <td>${pct(t.predicted_starter)}</td><td>${pct(t.starter_rate)}</td><td>${pct(t.predicted_elite)}</td><td>${pct(t.elite_rate)}</td></tr>`).join("");
-}
-
 function draw() {
-  drawTiers();
-  const f = state.format;
-  const rows = doc.prospects.filter((p) => state.position === "All" || p.position === state.position).map((p, index) => {
+  const rows = doc.prospects.filter((p) => state.position === "All" || p.position === state.position).map((p) => {
     const key = `${p.name}|${p.position}`;
     const pick = p.projected_pick;
+    const g = p.grade;
     const open = state.open.has(key);
-    const at = (n) => pct(p.draft_capital_at_pick[n][f].starter);
+    const at = (n) => p.capital_grade_at_pick[n].toFixed(2);
     const summary = `
       <tr class="row" tabindex="0" aria-expanded="${open}" data-key="${esc(key)}">
         <td class="left">${p.board_rank}</td>
         <td class="left">${esc(p.name)}<span class="sub">${esc(p.college || "")}</span></td>
         <td class="left">${esc(p.position)}</td>
         <td>${pick.pick_median}<span class="sub">${pick.pick_p10}–${pick.pick_p90}${pick.p_undrafted >= 0.05 ? " · " + pct(pick.p_undrafted) + " undrafted" : ""}</span></td>
-        <td class="headline">${p.scale ? p.scale[f].grade.toFixed(1) : "–"}</td>
-        <td class="left">${p.scale ? `<span class="badge-tier grade-tier-${esc(p.scale[f].tier)}">${esc(p.scale[f].tier)}</span>` : ""}</td>
-        <td>${pct(p.grade[f].starter)}</td>
-        <td>${pct(p.grade[f].elite)}</td>
-        <td class="hide-narrow">${pct(p.draft_capital_over_range[f].starter)}</td>
+        <td>${g.scout_grade.toFixed(2)}</td>
+        <td>${signed(g.college_adjustment)}</td>
+        <td class="headline">${g.grade.toFixed(2)}</td>
+        <td class="left"><span class="badge-tier grade-tier-${esc(g.tier)}">${esc(g.tier)}</span></td>
+        <td>${pct(g.p_starter)}</td>
+        <td>${pct(g.p_elite)}</td>
+        <td class="hide-narrow">${p.capital_grade_over_range.toFixed(2)}</td>
         <td class="hide-narrow">${at("10")}</td><td class="hide-narrow">${at("32")}</td><td class="hide-narrow">${at("64")}</td><td class="hide-narrow">${at("100")}</td>
       </tr>`;
     if (!open) return summary;
     return summary + `
-      <tr class="detail"><td colspan="13"><div class="detail detail-grid">
+      <tr class="detail"><td colspan="15"><div class="detail detail-grid">
         <div><h3>Sub-grades (percentile against past prospects at ${esc(p.position)})</h3>
           <p class="hint">Descriptive. 100 is the best past prospect; for age and the 40-yard time, younger and faster score higher. Ranking source: ${esc(p.board_source)}, ${esc(p.board_date)}.</p>
           ${subgradeBlock(p)}</div>
         <div><h3>Similar past prospects</h3>
-          <p class="hint">Matched on pre-draft inputs only: big-board rank, age, size, and production. Grade and tier are as issued before that draft ("–" before 2014). Outcome is the tier in the selected league (best two of the first four seasons).</p>
+          <p class="hint">Matched on pre-draft inputs only: big-board rank, age, size, and production. Grade and tier as issued before that draft; outcome against his position in NFL years 1-4.</p>
           ${similarBlock(p)}</div>
       </div></td></tr>`;
   });
@@ -270,8 +255,8 @@ function toggle(row) {
 }
 
 document.getElementById("footer").innerHTML =
-  `Headline engine <code>${esc(board.engines.headline)}</code> · post-draft engine <code>${esc(board.engines.post_draft)}</code> · ` +
-  `${board.monte_carlo.draws} pick draws, seed ${board.monte_carlo.seed} · code <code>${esc((board.code_commit || "unknown").slice(0, 10))}</code> · built ${esc(board.built_at)}`;
+  `Model <code>${esc(board.model)}</code> · ${board.monte_carlo.draws} pick draws, seed ${board.monte_carlo.seed} · ` +
+  `code <code>${esc((board.code_commit || "unknown").slice(0, 10))}</code> · built ${esc(board.built_at)}`;
 for (const key of decodeURIComponent(location.hash.slice(1)).split(",").filter(Boolean)) state.open.add(key);
 draw();
 </script>

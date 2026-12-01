@@ -9,8 +9,8 @@ from ffsim.paths import PROJECT_ROOT
 
 import numpy as np
 
-from prospect_grades import (baseline, board, board_view, college, college_sources, grade_engine, grade_scale, history,
-                             history_view, market, model, pick_range, sources)
+from prospect_grades import (baseline, board, board_view, college, college_sources, history, history_view, market,
+                             model, pick_range, sources, value_model)
 from prospect_grades.formats import load_formats
 from prospect_grades.labels import build_labels, drafted_sample
 from prospect_grades.paths import OUTPUT_DIR, derived_dir, raw_dir
@@ -238,17 +238,12 @@ def run_board(as_of, supplement_path=None, freeze=False):
         sources_record[name] = {"sha256": board.file_digest(derived_dir() / name)}
     prospects = board.prospect_production(prospects, box_files, draft_year)
 
-    train = grade_engine.training_frame(labels, inputs)
-    headline = grade_engine.PreDraftModel().fit(train)
-    post_draft = grade_engine.DraftCapitalModel().fit(train)
-    pick_model = pick_range.PickRangeModel().fit(pick_range.calibration_pairs(inputs))
-    formats = league_formats()
     past = load_current_history()
-    scale = grade_scale.GradeScale().fit(past)
     sources_record[history.HISTORY_FILE] = {"sha256": board.file_digest(derived_dir() / history.HISTORY_FILE)}
-    document = board.build_board(as_of, draft_year, prospects, inputs, labels, headline, post_draft, pick_model,
-                                 sources_record, formats, scale=scale,
-                                 graded_history=grade_scale.grade_history(past, scale))
+    frame = history.value_frame(labels, inputs, as_of)
+    grade_model = value_model.ValueModel().fit(frame[~frame.censored])
+    pick_model = pick_range.PickRangeModel().fit(pick_range.calibration_pairs(inputs))
+    document = board.build_board(as_of, draft_year, prospects, inputs, past, grade_model, pick_model, sources_record)
     html = board_view.render(document)
     target = OUTPUT_DIR / "board"
     target.mkdir(parents=True, exist_ok=True)
@@ -260,30 +255,27 @@ def run_board(as_of, supplement_path=None, freeze=False):
         print(f"frozen: {frozen_dir} (board.json sha256 {digest})")
 
 
-def league_formats():
-    return [{"format_id": f.format_id, "league_name": f.league_name, "teams": f.teams} for f in load_formats()]
-
-
 def _input_digests():
     return {name: board.file_digest(derived_dir() / name) for name in ("labels.parquet", "inputs.parquet")}
 
 
 def run_history(as_of):
-    """As-issued grades for past classes, the grade scale, and the past-classes page (PG-014)."""
+    """As-issued league-free grades for past classes, the tier table, and the past-classes page (PG-015)."""
     labels = pd.read_parquet(derived_dir() / "labels.parquet")
     inputs = pd.read_parquet(derived_dir() / "inputs.parquet")
-    past = history.as_issued_grades(history.history_frame(labels, inputs))
-    past.to_parquet(derived_dir() / history.HISTORY_FILE, index=False)
+    graded = value_model.walk_forward(history.value_frame(labels, inputs, as_of))
+    graded.to_parquet(derived_dir() / history.HISTORY_FILE, index=False)
     (derived_dir() / f"{history.HISTORY_FILE}.json").write_text(json.dumps(_input_digests(), indent=2))
-    scale = grade_scale.GradeScale().fit(past)
-    graded = grade_scale.grade_history(past, scale)
     target = OUTPUT_DIR / "history"
     target.mkdir(parents=True, exist_ok=True)
-    table = grade_scale.tier_table(graded)
-    table.to_csv(target / "tier_hit_rates.csv", index=False)
-    (target / "past_classes.html").write_text(history_view.render(graded, table, league_formats(), as_of))
+    table = history.tier_table(graded)
+    evaluation = history.exploratory_evaluation(graded)
+    table.to_csv(target / "tier_outcomes.csv", index=False)
+    (target / "exploratory_evaluation.json").write_text(json.dumps(evaluation, indent=2))
+    (target / "past_classes.html").write_text(history_view.render(graded, table, as_of))
     print(markdown_table(table))
-    print(f"past classes: {len(graded)} rows -> {target / 'past_classes.html'}")
+    print(json.dumps(evaluation, indent=2))
+    print(f"past classes: {len(graded)} players -> {target / 'past_classes.html'}")
 
 
 def load_current_history():
