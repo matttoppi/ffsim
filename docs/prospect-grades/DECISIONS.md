@@ -96,3 +96,14 @@ dynasty integration needs its own decision.
   - Pass: the model's Brier score is lower in at least 90% of resamples.
   - All other positions, formats, and labels are descriptive only. The three
     formats score the same careers and are not independent evidence.
+
+### PG-007 amendment (2026-12-01, before any Phase 1 fit)
+
+The Phase 0 baseline is a straight line in log(pick), and it is poorly
+calibrated: on the Duck test classes it predicts 0.29 for round-2 RBs that
+hit at 0.64, and 0.22 for round-2 WRs that hit at 0.42. A Phase 1 model could
+pass the gate only by fitting the pick curve better, with no college
+information. So the gate's comparator is now the Phase 1 model restricted to
+its draft-capital terms (the same functional form and fitting procedure,
+without the college, age, and athletic inputs). The log-pick baseline stays as
+a descriptive reference. This change only raises the bar.

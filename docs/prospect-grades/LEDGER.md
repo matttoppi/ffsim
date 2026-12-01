@@ -30,7 +30,18 @@ Phase 1 (college model): not started.
   +0.5 (both 10-team).
 - Known players: Chase, Jefferson, McCaffrey, Barkley, and Allen are elite;
   Reagor, Harry, and Lance have no tier; Pitts is a contributor.
-- Hit rates fall with pick range at every position and format.
+- Hit rates fall with pick range at RB, WR, and TE in every format. At QB,
+  picks 161+ are slightly above picks 101-160 (one or two late-round hits).
+- Join check: 164 resolved picks have no skill-position season row. Nine of
+  their seasons have offensive statistics under a defensive position (for
+  example Travis Hunter 2025-2026 as CB, Jordan Thomas 2018 as LB); none of
+  those seasons would reach a tier. The rest never recorded skill statistics.
+- Calibration: the log-pick baseline predicts too low in rounds 2-3 (Duck RB
+  round 2: 0.29 predicted, 0.64 observed). The Phase 1 gate comparator was
+  changed before any Phase 1 fit; see the PG-007 amendment.
+- Elite labels are rare: 6-7 elite QBs and 7-11 elite TEs in all mature
+  classes. The QB elite label is the same in Duck and Superflex, because the
+  elite rule counts dedicated slots only.
 - Walk-forward test classes 2014-2022. Draft capital beats the base rate for
   every position, format, and label except Triton QB elite (Brier skill
   -0.001). On the gate comparison (Duck, RB+WR, `starter_hit`), it wins in
