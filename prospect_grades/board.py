@@ -92,8 +92,9 @@ def apply_supplement(prospects, supplement):
 
     Columns: name, position, and any of `overall_rank`, `source`, `source_date`,
     and SUPPLEMENT_FIELDS. A row matches a prospect by normalized name and
-    position. An unmatched row needs `overall_rank`, `source`, and
-    `source_date`; its rank is used on the ESPN scale.
+    position. An unmatched row needs `overall_rank`, `source`, `source_date`,
+    and the ESPN `college_athlete_id` (else the model would grade it as a
+    player with no college statistics); its rank is used on the ESPN scale.
     """
     prospects = prospects.copy()
     prospects["name_key"] = prospects.name.map(college.normalized_name)
@@ -102,11 +103,13 @@ def apply_supplement(prospects, supplement):
         key = (college.normalized_name(row["name"]), row["position"])
         matched = prospects.name_key.eq(key[0]) & prospects.position.eq(key[1])
         values = {f: row[f] for f in SUPPLEMENT_FIELDS if f in row and pd.notna(row[f])}
+        if "college_athlete_id" in values:
+            values["college_athlete_id"] = str(values["college_athlete_id"]).removesuffix(".0")
         if matched.any():
             for field, value in values.items():
                 prospects.loc[matched, field] = value
             continue
-        missing = [f for f in ("overall_rank", "source", "source_date") if pd.isna(row.get(f))]
+        missing = [f for f in ("overall_rank", "source", "source_date", "college_athlete_id") if pd.isna(row.get(f))]
         if missing:
             raise ValueError(f"supplement row {row['name']} is not on the board and lacks {missing}")
         added.append({"name": row["name"], "position": row["position"], "board_rank": float(row["overall_rank"]),
@@ -119,13 +122,29 @@ def apply_supplement(prospects, supplement):
 # --- College production for the prospects ------------------------------------
 
 
-def current_box_file(season, as_of):
-    """ESPN box scores for a season in progress, saved once per day with their hash."""
-    path = raw_dir() / "espn_box" / "current" / f"player_box_{season}_{as_of.isoformat()}.parquet"
-    if not path.exists():
-        entry = sources._download(college_sources.ESPN_BOX_URL.format(season=season), path)
-        path.with_suffix(".json").write_text(json.dumps(entry, indent=2))
-    return path
+def current_box_file(season, as_of, today=None, download=None, log=print):
+    """ESPN box scores for a season in progress, saved once per day with their hash.
+
+    Only a build for today downloads. A build for a past date, or a failed
+    download, uses the newest file saved on or before `as_of`.
+    """
+    folder = raw_dir() / "espn_box" / "current"
+    path = folder / f"player_box_{season}_{as_of.isoformat()}.parquet"
+    if not path.exists() and as_of >= (today or date.today()):
+        try:
+            entry = (download or sources._download)(college_sources.ESPN_BOX_URL.format(season=season), path)
+            path.with_suffix(".json").write_text(json.dumps(entry, indent=2))
+        except OSError as error:
+            log(f"box scores {season}: download failed ({error}); using the newest saved file")
+    if path.exists():
+        return path
+    saved = sorted(
+        candidate for candidate in folder.glob(f"player_box_{season}_????-??-??.parquet")
+        if date.fromisoformat(candidate.stem.rsplit("_", 1)[1]) <= as_of
+    )
+    if not saved:
+        raise SystemExit(f"No saved {season} box scores on or before {as_of}.")
+    return saved[-1]
 
 
 def prospect_production(prospects, box_files, draft_year):
@@ -250,6 +269,8 @@ def build_board(as_of, draft_year, prospects, past_inputs, labels, headline, pos
         rows.append({
             "name": prospect["name"],
             "position": prospect["position"],
+            "espn_draft_id": _plain(prospect.get("espn_draft_id")),
+            "college_athlete_id": _plain(prospect.get("college_athlete_id")),
             "college": prospect.get("college"),
             "board_rank": int(prospect["board_rank"]),
             "position_rank": _plain(prospect.get("position_rank")),
@@ -270,6 +291,7 @@ def build_board(as_of, draft_year, prospects, past_inputs, labels, headline, pos
             "built_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "code_commit": _git_commit(),
             "engines": {"headline": headline.identifier, "post_draft": post_draft.identifier},
+            "headline_penalties": getattr(headline, "penalties", None),
             "headline_is_placeholder": bool(headline.placeholder),
             "monte_carlo": {"draws": draws, "seed": seed},
             "pick_range_model": {"parameters": [round(float(v), 4) for v in pick_model.params],

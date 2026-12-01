@@ -98,6 +98,7 @@ footer code { font-size: 11px; }
     <li><strong>Projected pick</strong>: the median and 80% range of the NFL pick for this big-board rank, from ESPN pre-draft ranks and actual picks (2014-2026 classes).</li>
     <li><strong>Draft capital</strong> columns: the post-draft model, averaged over the projected range and at fixed picks. Use them after the draft or to see what a reach or a fall would mean.</li>
     <li><strong>Sub-grades</strong> (open a row): percentiles against past drafted prospects at the position. They describe the player. The pre-draft model already uses the rank, age, and production; size and athletic results are not model inputs.</li>
+    <li>QB and TE elite chances barely change with rank: past classes hold only 6 to 11 elite QBs and TEs, so the model stays near the base rate. Rank QBs and TEs by the starter chance.</li>
     <li>Age needs a birth date. ESPN does not give one, so age is missing unless a supplement file adds it; the model then uses the median age of past prospects.</li>
     <li class="caution">The models were fit on final April rankings. Rankings before the draft season move more, so early grades and ranges are less certain than shown. The current college season is incomplete.</li>
   </ul>
@@ -163,6 +164,9 @@ segmented("positions", ["All", "QB", "RB", "WR", "TE"].map((p) => [p, p]), "posi
 function subgradeBlock(prospect) {
   return Object.entries(groupNames).map(([group, name]) => {
     const items = prospect.subgrades[group] || [];
+    if (group === "production" && !prospect.college_athlete_id) {
+      return `<div><div class="group-head">${esc(name)}</div><p class="hint">No college statistics found for this player. The model grades the player as one without college statistics.</p></div>`;
+    }
     const rows = items.map((item) => `
       <div class="bar-row">
         <span>${esc(item.label)}</span>

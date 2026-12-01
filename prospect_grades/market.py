@@ -178,12 +178,18 @@ def _positive(value):
     return value if isinstance(value, (int, float)) and value > 0 else None
 
 
-def _get_json(url, query):
-    time.sleep(ESPN_REQUEST_INTERVAL)
+def _get_json(url, query, attempts=3):
+    """GET with retries: one failed request among hundreds must not lose the day's file."""
     separator = "&" if "?" in url else "?"
     full_url = f"{url}{separator}{urlencode(query)}" if query else url
-    with urlopen(Request(full_url, headers={"Accept": "application/json"}), timeout=60) as response:
-        return json.load(response)
+    for attempt in range(attempts):
+        time.sleep(ESPN_REQUEST_INTERVAL if attempt == 0 else 2.0 * attempt)
+        try:
+            with urlopen(Request(full_url, headers={"Accept": "application/json"}), timeout=60) as response:
+                return json.load(response)
+        except OSError:
+            if attempt == attempts - 1:
+                raise
 
 
 def _fetch_json(source, url, query, api_key):

@@ -104,11 +104,14 @@ frozen; the board is rebuilt from new ESPN snapshots until the draft.
   150 and a little low for ranks 151-300 (PG-012).
 - Phase 1 inputs are unchanged after the `college.py` refactor (rebuilt
   `inputs.parquet` equals the saved file).
-- First board (as of 2026-12-01, not frozen): Jeremiah Smith (WR, rank 1)
-  0.83 starter and 0.39 elite in Duck; QBs score low in the 1QB leagues (0.04
-  to 0.14) and 0.21 to 0.52 in Superflex.
+- First board (as of 2026-12-01, not frozen; output only, not committed,
+  because the repository is public and grades are private, PG-002): 21
+  prospects. QB starter chances are low in the two 1QB leagues and several
+  times higher in Superflex. QB and TE elite chances are nearly flat across
+  ranks (PG-013). The PG-011 QB model is calibrated in sample (rank 1-10:
+  0.18 predicted, 0.16 observed in Duck).
 - Tests: `tests/test_prospect_grades.py` (28) and `tests/test_prospect_board.py`
-  (20) pass.
+  (21) pass.
 
 ## Next step
 
@@ -116,6 +119,8 @@ Keep the daily ESPN snapshots running, rebuild the board as ESPN adds
 prospects (the early-entry deadline is mid-January 2027), and add birth dates
 and combine 40 times with a supplement file when they are known. Freeze the
 board shortly before the 2027 draft (late April) and record the hash here.
+Before that freeze, run `snapshot` and `labels` again after 15 February 2027,
+so the 2023 class (mature then) enters the fit.
 Then Phase 3: the post-draft update against the frozen board.
 
 ## Open items

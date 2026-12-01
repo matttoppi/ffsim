@@ -57,12 +57,13 @@ class PreDraftModel:
     def fit(self, train):
         self.identifier = f"predraft_pg011:{_class_span(train)}"
         self.format_ids = sorted(train.format_id.unique())
-        self.models = {}
+        self.models, self.penalties = {}, {}
         for (format_id, position), group in train.groupby(["format_id", "position"]):
             for name, label in LABELS.items():
                 rank_c = model.choose_capital_c(group, label, model.projected_rank_inputs)
                 extra_c = model.choose_extra_c(group, label, position, rank_c, model.CapitalModel,
                                                model.projected_rank_inputs)
+                self.penalties[f"{format_id}/{position}/{name}"] = {"rank_c": rank_c, "college_c": extra_c}
                 self.models[(format_id, position, name)] = model.FullModel(
                     position, rank_c, extra_c, model.CapitalModel, model.projected_rank_inputs,
                 ).fit(group, label)

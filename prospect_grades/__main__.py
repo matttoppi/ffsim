@@ -225,7 +225,7 @@ def run_board(as_of, supplement_path=None, freeze=False):
     sources_record = {"prospects": {"file": str(snapshot_path), "sha256": board.file_digest(snapshot_path),
                                     "snapshot_date": snapshot_date.isoformat(), "source": "ESPN draft rankings"}}
     if supplement_path:
-        prospects = board.apply_supplement(prospects, pd.read_csv(supplement_path))
+        prospects = board.apply_supplement(prospects, pd.read_csv(supplement_path, dtype={"college_athlete_id": str}))
         sources_record["supplement"] = {"file": str(supplement_path), "sha256": board.file_digest(supplement_path)}
     box_files = {}
     for season in (draft_year - 2, draft_year - 1):

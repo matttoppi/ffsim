@@ -116,16 +116,41 @@ class ProspectInputTest(unittest.TestCase):
                                    "board_source": "ESPN draft rankings", "board_date": "2026-12-01"}])
         supplement = pd.DataFrame([
             {"name": "Jeremiah Smith Jr.", "position": "WR", "birth_date": "2005-11-29"},
-            {"name": "New Back", "position": "RB", "overall_rank": 60, "source": "consensus", "source_date": "2027-01-10"},
+            {"name": "New Back", "position": "RB", "overall_rank": 60, "source": "consensus", "source_date": "2027-01-10",
+             "college_athlete_id": 4433.0},
         ])
         result = board.apply_supplement(prospects, supplement).set_index("name")
         self.assertEqual(result.loc["Jeremiah Smith", "birth_date"], "2005-11-29")
         self.assertEqual((result.loc["New Back", "board_rank"], result.loc["New Back", "board_source"]), (60.0, "consensus"))
+        self.assertEqual(result.loc["New Back", "college_athlete_id"], "4433")
 
-    def test_unmatched_supplement_row_needs_a_rank_and_a_source(self):
+    def test_unmatched_supplement_row_needs_a_rank_a_source_and_a_college_link(self):
         prospects = pd.DataFrame([{"name": "A", "position": "WR", "board_rank": 1.0}])
         with self.assertRaises(ValueError):
             board.apply_supplement(prospects, pd.DataFrame([{"name": "B", "position": "RB", "overall_rank": 3}]))
+        no_link = {"name": "B", "position": "RB", "overall_rank": 3, "source": "s", "source_date": "2027-01-01"}
+        with self.assertRaises(ValueError):
+            board.apply_supplement(prospects, pd.DataFrame([no_link]))
+
+    def test_box_scores_for_a_past_date_use_the_newest_saved_file_without_downloading(self):
+        with tempfile.TemporaryDirectory() as directory, mock.patch.dict(os.environ, {"PROSPECT_GRADES_DATA_DIR": directory}):
+            folder = Path(directory) / "raw" / "espn_box" / "current"
+            folder.mkdir(parents=True)
+            for day in ("2026-11-20", "2026-12-01", "2026-12-05"):
+                (folder / f"player_box_2026_{day}.parquet").write_bytes(b"")
+
+            def no_download(url, path):
+                raise AssertionError("a past date must not download")
+
+            chosen = board.current_box_file(2026, date(2026, 12, 3), today=date(2026, 12, 10), download=no_download)
+            self.assertEqual(chosen.name, "player_box_2026_2026-12-01.parquet")
+
+            def offline(url, path):
+                raise OSError("offline")
+
+            fallback = board.current_box_file(2026, date(2026, 12, 10), today=date(2026, 12, 10), download=offline,
+                                              log=lambda _: None)
+            self.assertEqual(fallback.name, "player_box_2026_2026-12-05.parquet")
 
     def test_production_is_the_best_of_the_two_seasons_before_the_draft(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -223,6 +248,7 @@ class BoardContractTest(unittest.TestCase):
         fixed = [p for _, p in post_draft.calls if len(p.picks) == 1]
         self.assertEqual(sorted(int(p.picks[0]) for p in fixed), sorted(board.FIXED_PICKS))
         row = document["prospects"][0]
+        self.assertEqual(row["college_athlete_id"], "11")
         self.assertEqual(set(row["draft_capital_at_pick"]), {str(p) for p in board.FIXED_PICKS})
         self.assertEqual(len(row["similar"]), board.SIMILAR_COUNT)
         self.assertEqual(row["similar"][0]["outcome"], {"fmt": "starter"})
