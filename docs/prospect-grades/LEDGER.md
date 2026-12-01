@@ -8,7 +8,8 @@ inputs did not improve the forecast once the actual pick is known (PG-010).
 College production does relate to outcomes on its own.
 Phase 1b (pre-draft model with the projected pick and college production,
 PG-011): complete on 2026-12-01. The pre-draft grade is this model.
-Phase 2 (2027 pre-draft board): not started.
+Phase 2 (2027 pre-draft board): built on 2026-12-01 (PG-012, PG-013). Not
+frozen; the board is rebuilt from new ESPN snapshots until the draft.
 
 ## Done
 
@@ -28,6 +29,15 @@ Phase 2 (2027 pre-draft board): not started.
   PG-009 inputs for every pick.
 - `python -m prospect_grades gate`: the one-time Phase 1 gate. Record:
   `output/prospect_grades/phase1_gate.json`.
+
+- `python -m prospect_grades market-snapshot` also saves ESPN's QB/RB/WR/TE
+  prospects for the next draft (PG-012); first file 2026-12-01 (21 of
+  ESPN's top 50 for 2027).
+- `python -m prospect_grades board`: the 2027 board from saved files, with
+  the PG-011 grade, the projected pick range, draft capital over the range
+  and at picks 10/32/64/100, descriptive sub-grades, and similar past
+  prospects. Output: `output/prospect_grades/board/board_<date>.html` and
+  `.json`; 19 s. `--freeze` writes a read-only copy (PG-013).
 
 ## Validation (as of 2026-12-01)
 
@@ -84,22 +94,43 @@ Phase 2 (2027 pre-draft board): not started.
   and TE, and nearly as well for RB. College production alone beats the base
   rate (WR 0.1465 against 0.1551) but adds little once the expert rank is
   known: the big boards already use it. The penalty kept its weight small.
-- Tests: `tests/test_prospect_grades.py` (28) pass.
+- Board rank: ESPN's live `overall` rank equals CollegeFootballData
+  `preDraftRanking` for every ranked 2025 and 2026 pick (245 and 246),
+  joined on the ESPN draft-athlete identifier. An archived ESPN page from the
+  evening of the 2025 draft agrees for the six players it lists.
+- Pick range (`tools/prospect_pick_range_check.py 2025 2026`): 82% of held-out
+  picks inside the 80% interval (leave-one-class-out, 2014-2026). The drafted
+  share by rank band is close to ESPN's full 2025 and 2026 lists up to rank
+  150 and a little low for ranks 151-300 (PG-012).
+- Phase 1 inputs are unchanged after the `college.py` refactor (rebuilt
+  `inputs.parquet` equals the saved file).
+- First board (as of 2026-12-01, not frozen; output only, not committed,
+  because the repository is public and grades are private, PG-002): 21
+  prospects. QB starter chances are low in the two 1QB leagues and several
+  times higher in Superflex. QB and TE elite chances are nearly flat across
+  ranks (PG-013). The PG-011 QB model is calibrated in sample (rank 1-10:
+  0.18 predicted, 0.16 observed in Duck).
+- Tests: `tests/test_prospect_grades.py` (28) and `tests/test_prospect_board.py`
+  (21) pass.
 
 ## Next step
 
-Phase 2 (own thread, branch `feat/prospect-grades-board`): the 2027
-pre-draft board. Grade each 2027 prospect with the PG-011 pre-draft model from
-a dated mock-draft or big-board rank, show the post-draft model at fixed picks,
-show college, size, and athletic results as percentiles against past
-prospects at the position, list similar past prospects, and freeze the board
-before the NFL draft. Check whether CollegeFootballData `preDraftRanking`
-values are frozen before each draft before using them for the pick range.
+Keep the daily ESPN snapshots running, rebuild the board as ESPN adds
+prospects (the early-entry deadline is mid-January 2027), and add birth dates
+and combine 40 times with a supplement file when they are known. Freeze the
+board shortly before the 2027 draft (late April) and record the hash here.
+Before that freeze, run `snapshot` and `labels` again after 15 February 2027,
+so the 2023 class (mature then) enters the fit.
+Then Phase 3: the post-draft update against the frozen board.
 
 ## Open items
 
 - Market snapshots run daily since 2026-12-01 (PG-008), from an installed
   copy of `prospect_grades/market.py`. Copy the module again after a change.
+  The copy with the ESPN prospect snapshot was installed on 2026-12-01 from
+  `feat/prospect-grades-board`.
+- ESPN gives no birth date, so 2027 ages are missing until a supplement adds
+  them; the PG-011 model then uses the median age.
 - The CollegeFootballData key is in the ignored `.env` (`CFBD_API_KEY`).
 - `docs/draft-intelligence/VALUE_MODEL_BOUNDARIES.md` exists only on
   `feat/draft-intelligence`. Add a prospect-grade row there when the branches

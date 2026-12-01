@@ -305,3 +305,110 @@ pick and college production. This entry fixes how, before any fit.
   The penalty chosen on training classes sets how much weight college
   production gets, so a weak signal shrinks toward the comparator. The report
   states the measured gain or loss; the grade makes no claim beyond it.
+
+## PG-012 Board rankings and the projected pick range (2026-12-01)
+
+### Source
+
+- The 2027 prospect list and the board rank come from ESPN's draft API
+  (`sports.core.api.espn.com/v2/sports/football/leagues/nfl/seasons/<year>/draft/athletes`):
+  the `overall` rank (OVR RK), position rank, height, weight, college, and
+  the ESPN college athlete identifier. It is public but undocumented, with no
+  published terms for the API; ESPN's terms of use apply. Private use only
+  (PG-002); the files are not committed.
+- The daily market job (PG-008) saves the QB, RB, WR, and TE prospects for the
+  next draft as `espn_draft_prospects_<year>.json.gz`, one file per day. These
+  files are the dated snapshots; past days cannot be downloaded later. On
+  2026-12-01 ESPN ranked 50 players for 2027, 21 of them at QB, RB, WR, or TE.
+- The board reads rankings only from saved files; it never fetches a ranking.
+  The one download during a build is the current college season's box-score
+  file (PG-013), and only for a build dated today; a failed download or a
+  build for a past date uses the newest box-score file saved on or before
+  that date.
+- A supplement CSV (`--supplement`) adds fields that ESPN does not give
+  (birth date, 40-yard time) and adds ranked prospects from another dated big
+  board. A supplement rank is used on the ESPN scale without conversion; the
+  board shows its source and date.
+
+### Same quantity as the training rank
+
+- ESPN's `overall` rank is the CollegeFootballData `preDraftRanking`: for
+  every 2025 and 2026 pick with a rank (245 and 246 players), the two are
+  equal when joined on the ESPN draft-athlete identifier (CollegeFootballData
+  `nflAthleteId`). So the PG-011 input `espn_pre_draft_ranking` and the 2027
+  board rank are the same quantity; the mapping is the identity.
+- Set before the draft: an archived ESPN draft tracker page from the evening
+  of the 2025 draft shows the same overall ranks as CollegeFootballData for
+  the six players it lists (ranks 1-8), and large rank-to-pick gaps remain
+  (2025: Shedeur Sanders rank 35, pick 144; 2022: Malik Willis rank 21, pick
+  86; 2024: Michael Penix Jr. rank 43, pick 8). Consistent for 2025; other
+  classes are not verified against an archive. An ESPN "best available" page
+  on 1 April 2025 showed a different order (Sanders 14th); it is not certain
+  that this page used the same ranking, so the stored value is taken as the
+  last pre-draft rank, not proven to be.
+
+### Projected pick range
+
+- Model: log(pick) is normal with mean `a + a_position + b log(rank)` and
+  standard deviation `exp(c + d log(rank))`, truncated at the class's last
+  pick, fit by maximum likelihood on drafted QB/RB/WR/TE with an ESPN rank of
+  300 or better in classes 2014-2026 (rank coverage is 85% or more from 2014).
+  Undrafted players have no record, so the truncation carries them; selecting
+  on the rank (the regressor) does not bias the model.
+- The board draws 4,000 slots per prospect from one shared set of standard
+  normal draws (seed 2027). A draw beyond pick 262 is "undrafted".
+- Checks (`tools/prospect_pick_range_check.py`): leave-one-class-out, 82% of
+  picks fall inside the 80% drafted-only interval (75-91% by class). Drafted
+  share by rank band against ESPN's full 2025 and 2026 lists (QB/RB/WR/TE):
+  ranks 1-100 all drafted (model 0.99); 101-150 0.85 and 0.76 (model 0.90 and
+  0.87); 151-200 0.93 and 0.84 (model 0.71 and 0.69); 201-250 0.58 and 0.53
+  (model 0.48 and 0.50). The model is a little low for ranks 151-300.
+- Known limit: the fit uses final pre-draft ranks. A rank from December moves
+  more before the draft, so early ranges (and PG-011 grades) are narrower than
+  the real uncertainty. The board says so.
+
+## PG-013 The board: grade contract, sub-grades, similar prospects, freeze (2026-12-01)
+
+- Grade contract: an engine takes one prospect's pre-draft inputs (position,
+  board rank with source and date, age at the draft, production inputs,
+  college identifier, height, weight, 40-yard time) and a projected-pick
+  distribution, and returns starter and elite chances per league format.
+  - Headline grade: the PG-011 pre-draft model, fit on all mature classes. It
+    reads the rank, not the slot draws.
+  - Draft-capital columns: the post-draft model (PG-010), averaged over the
+    projected slot draws and at picks 10, 32, 64, and 100. An undrafted draw
+    is graded as the last pick, which overstates it slightly.
+- QB and TE elite chances are nearly flat across ranks: all mature classes
+  hold only 6-11 elite QBs and TEs per format, and the penalty chosen by
+  leave-one-class-out keeps the model near the base rate. The board says so
+  and stores the chosen penalties (`headline_penalties`).
+- Each board row carries the ESPN draft-athlete identifier and the ESPN
+  college athlete identifier, so the post-draft update can join a frozen
+  board to the CollegeFootballData draft record (`nflAthleteId`) exactly.
+- Age follows the nflverse rule: whole years on 1 September of the draft year
+  (matches `draft_picks.age` for 96.5% of 2015-2026 picks with a birth date).
+  ESPN gives no birth date; without a supplement the age is missing and the
+  model uses the training median.
+- Production for 2027 prospects: the PG-009 inputs, best of the 2025 and 2026
+  college seasons, linked by the ESPN college athlete identifier (it equals
+  the box-score `athlete_id`). The 2026 box-score file is saved once per run
+  date with its hash, because it changes until the season ends. A prospect
+  with no box-score season has no college statistics, and the view says so.
+  A prospect added by a supplement must give its ESPN college athlete
+  identifier.
+- Sub-grades are percentiles against all past drafted prospects at the
+  position (ties count half): big-board rank, production, age, size, and the
+  40-yard time. They describe the player. Rank, age, and production are
+  PG-011 inputs; size and athletic results are not model inputs.
+- Similar past prospects: the five nearest mature past prospects at the
+  position with an ESPN rank, on log rank (weight 2), age, height, weight, and
+  the two production inputs, standardized on the pool. Outcomes are attached
+  after the match and never enter it. The actual pick is not a match input.
+- Freeze: `python -m prospect_grades board --freeze` writes `board.json`,
+  `board.html`, and `freeze.json` (SHA-256 of the board and the hash of every
+  input file) to `PROSPECT_GRADES_BOARD_DIR`, default
+  `~/.local/share/prospect_grades/boards/<draft year>/<date>/`, outside the
+  repository and its worktrees. The files are read-only, a second freeze for
+  the same date stops, and a board whose headline engine is marked as a
+  placeholder cannot be frozen. Record each real freeze and its hash in the
+  ledger.

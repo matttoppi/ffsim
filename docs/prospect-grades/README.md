@@ -35,8 +35,10 @@ part of the redraft draft engine.
    hit-rate tables.
 1. **College model.** College production, age, size, and athletic inputs;
    one model per position; the predeclared gate in PG-007.
-2. **2027 pre-draft board.** Projected pick ranges, similar past players, and
-   a view. The board is frozen before the NFL draft.
+2. **2027 pre-draft board.** The PG-011 grade from a dated ESPN big-board
+   rank, a projected pick range, draft capital at fixed picks, descriptive
+   sub-grades, similar past players, and an HTML view. The board is frozen
+   before the NFL draft (PG-012, PG-013).
 3. **Post-draft update.** Actual picks, the gap to rookie ADP, "available at
    my pick", and grades for past rookie picks in the user's leagues.
 
@@ -49,6 +51,8 @@ Current state and the next step are in `LEDGER.md`. Durable decisions are in
 python -m prospect_grades snapshot   # download source data into the data root
 python -m prospect_grades labels     # score seasons and build outcome labels
 python -m prospect_grades baseline   # walk-forward draft-capital baseline and report
+python -m prospect_grades market-snapshot   # dated market and ESPN prospect snapshots
+python -m prospect_grades board --as-of 2026-12-01 [--supplement extra.csv] [--freeze]
 ```
 
 ## Data
@@ -66,3 +70,5 @@ nexus for large inputs. Raw source files are never committed.
 | Player identifiers | nflverse `players` | current | CC-BY 4.0 |
 | League rules | Sleeper league settings, `prospect_grades/formats.json` | 2026 | User's own leagues |
 | College statistics (Phase 1) | CollegeFootballData | 2004+ | Model training permitted; no raw redistribution |
+| College box scores | ESPN via sportsdataverse `espn_cfb_player_box` | 2004+ | CC BY 4.0 |
+| Prospect rankings (Phase 2) | ESPN draft API, saved daily in the market directory | 2027 class from 2026-12-01 | Undocumented API; ESPN terms; private use only (PG-012) |
