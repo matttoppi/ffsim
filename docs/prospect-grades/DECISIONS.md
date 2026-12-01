@@ -236,17 +236,21 @@ table only. No college model has been fit to real outcomes.
   metric, the 90% bar, and the test classes do not change. The gate report
   includes the paired Brier difference with its 80% class-bootstrap interval.
 
-## PG-010 Phase 1 result: the headline grade is draft capital
+## PG-010 Phase 1 result: what the gate shows, and what it does not
 
 - The Phase 1 gate failed on 2026-12-01 (record in the ledger and in
-  `output/prospect_grades/phase1_gate.json`). Under the PG-009 result rule,
-  the headline grade is the draft-capital model: a per-position, per-format
-  logistic regression on a cubic spline of log(pick), refit each year on the
-  mature classes.
-- College production, age, size, and athletic results are shown only as
-  descriptive percentiles against past prospects at the same position, with
-  no claim of predictive value.
-- The gate may be run again only with a new specification and a test class
-  that was not mature on 2026-12-01 (the 2023 class matures on 15 February
-  2027), or with more data for the same specification. The gate code refuses
-  to overwrite the record.
+  `output/prospect_grades/phase1_gate.json`). The gate asked one question:
+  once the ACTUAL NFL pick is known, do college production and age improve
+  the forecast? With nine test classes, the answer is "not shown".
+- The gate does not show that college production is unrelated to NFL
+  outcomes. On its own it is related (mature classes, starter label, Duck
+  format; AUC 0.65 WR, 0.67 RB, 0.73 TE, 0.69 QB, against 0.81-0.87 for the
+  pick alone). It also correlates with the pick (Spearman 0.25 WR to 0.44
+  RB), which means NFL teams already price much of it into the pick.
+- Post-draft grade (actual pick known): the draft-capital model, under the
+  PG-009 result rule. College results are shown beside it as percentiles.
+- Pre-draft grade (pick not known): a separate model with the projected pick
+  and college production (PG-011). The PG-009 gate does not apply to it.
+- The PG-009 gate may be run again only with a new specification and a test
+  class that was not mature on 2026-12-01 (the 2023 class matures on
+  15 February 2027). The gate code refuses to overwrite the record.

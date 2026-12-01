@@ -3,8 +3,11 @@
 ## Current phase
 
 Phase 0 (data and draft-capital baseline): complete on 2026-12-01.
-Phase 1 (college model): complete on 2026-12-01. The gate failed; the
-headline grade is the draft-capital model (PG-010).
+Phase 1 (college model): complete on 2026-12-01. The gate failed: college
+inputs did not improve the forecast once the actual pick is known (PG-010).
+College production does relate to outcomes on its own.
+Phase 1b (pre-draft model with the projected pick and college production,
+PG-011): in progress.
 Phase 2 (2027 pre-draft board): not started.
 
 ## Done
@@ -66,6 +69,10 @@ Phase 2 (2027 pre-draft board): not started.
   +0.0048. RB ties (0.1263 against 0.1264); WR is worse (0.1205 against
   0.1167). Synthetic power at an effect of 0.6 per SD was 55%, so the result
   says "not shown", and the point estimate is worse than the no-effect mean.
+- College production alone (mature classes, Duck, `starter_hit`): AUC 0.65
+  WR, 0.67 RB, 0.73 TE, 0.69 QB; the pick alone: 0.83, 0.83, 0.87, 0.81.
+  ESPN pre-draft rank is a median of 24 picks from the actual pick (Spearman
+  0.84), with 78-89% coverage.
 - Tests: `tests/test_prospect_grades.py` (26) pass.
 
 ## Next step
