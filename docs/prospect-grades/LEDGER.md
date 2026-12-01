@@ -7,7 +7,7 @@ Phase 1 (college model): complete on 2026-12-01. The gate failed: college
 inputs did not improve the forecast once the actual pick is known (PG-010).
 College production does relate to outcomes on its own.
 Phase 1b (pre-draft model with the projected pick and college production,
-PG-011): in progress.
+PG-011): complete on 2026-12-01. The pre-draft grade is this model.
 Phase 2 (2027 pre-draft board): not started.
 
 ## Done
@@ -73,12 +73,24 @@ Phase 2 (2027 pre-draft board): not started.
   WR, 0.67 RB, 0.73 TE, 0.69 QB; the pick alone: 0.83, 0.83, 0.87, 0.81.
   ESPN pre-draft rank is a median of 24 picks from the actual pick (Spearman
   0.84), with 78-89% coverage.
-- Tests: `tests/test_prospect_grades.py` (26) pass.
+- Pre-draft evaluation (PG-011, 2026-12-01, `output/prospect_grades/predraft_report.md`),
+  Brier on test classes 2014-2022, Duck format (pre-draft model / projected
+  pick only / college alone / actual pick): QB 0.0887 / 0.0929 / 0.0856 /
+  0.0885; RB 0.1331 / 0.1331 / 0.1684 / 0.1264; TE 0.0789 / 0.0775 / 0.0987 /
+  0.0832; WR 0.1172 / 0.1143 / 0.1465 / 0.1167. Primary comparison (RB+WR):
+  the pre-draft model beats the projected pick alone in 18.8% of class
+  resamples; 80% interval of the difference -0.0009 to +0.0046.
+- Reading: ESPN's pre-draft rank forecasts as well as the actual pick for WR
+  and TE, and nearly as well for RB. College production alone beats the base
+  rate (WR 0.1465 against 0.1551) but adds little once the expert rank is
+  known: the big boards already use it. The penalty kept its weight small.
+- Tests: `tests/test_prospect_grades.py` (28) pass.
 
 ## Next step
 
-Phase 2: the 2027 pre-draft board. Grade each 2027 prospect with the
-draft-capital model over a projected pick range (Monte Carlo over the slot),
+Phase 2 (own thread, branch `feat/prospect-grades-board`): the 2027
+pre-draft board. Grade each 2027 prospect with the PG-011 pre-draft model from
+a dated mock-draft or big-board rank, show the post-draft model at fixed picks,
 show college, size, and athletic results as percentiles against past
 prospects at the position, list similar past prospects, and freeze the board
 before the NFL draft. Check whether CollegeFootballData `preDraftRanking`
