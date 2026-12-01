@@ -254,3 +254,52 @@ table only. No college model has been fit to real outcomes.
 - The PG-009 gate may be run again only with a new specification and a test
   class that was not mature on 2026-12-01 (the 2023 class matures on
   15 February 2027). The gate code refuses to overwrite the record.
+
+## PG-011 Pre-draft model (frozen 2026-12-01, before any fit)
+
+The owner decided on 2026-12-01 that the pre-draft grade uses the projected
+pick and college production. This entry fixes how, before any fit.
+
+### Projected pick
+
+- Past classes: ESPN's overall pre-draft rank (`preDraftRanking` in the
+  CollegeFootballData draft records). Evidence that it is set before the
+  draft: Spearman 0.84 with the actual pick and a median gap of 24 picks; a
+  rank updated after the draft would sit much closer. This is not proven.
+- Some years rank only about the top 100-150 players (2006, 2008, 2010), so
+  the input is `min(rank, 100)` with one indicator for "not in the top 100 or
+  not ranked". This has the same meaning in every class.
+- 2027: the projected rank comes from a dated mock-draft or big-board
+  consensus, mapped to the same scale (Phase 2).
+
+### Models
+
+- Projected-pick comparator: L2 logistic regression on a cubic spline of
+  `log(min(rank, 100))` (4 knots at training quantiles) plus the indicator.
+  `C` from {0.03, 0.1, 0.3, 1, 3} by leave-one-class-out Brier on the
+  training classes.
+- Pre-draft model: the PG-009 nested form with the projected-pick comparator
+  as the unpenalized offset, plus the penalized college inputs of the PG-009
+  amendment (age, two production inputs per position, one no-statistics
+  indicator).
+- The pre-draft model gives the starter and elite chances directly for a
+  projected rank; it already includes the historical spread between projected
+  and actual picks, so no Monte Carlo over slots is needed for the headline
+  grade. The "grade if picked at X" view still uses the post-draft model.
+
+### Evaluation (reported, not a gate)
+
+- Walk-forward as PG-007 (classes `<= v-4`, at least six, test classes
+  2014-2022), per position and format, label `starter_hit`.
+- Report Brier scores for: the pre-draft model; the projected-pick comparator;
+  college inputs alone (age and production on the base rate, same penalty
+  rule); and the actual-pick model (a ceiling that is not available before the
+  draft).
+- Primary comparison: pre-draft model against the projected-pick comparator,
+  Duck format, RB and WR, 2,000 class resamples, seed 2027: the share of
+  resamples in which the pre-draft model is better and the 80% interval of the
+  Brier difference.
+- Product rule (owner decision): the pre-draft grade is the pre-draft model.
+  The penalty chosen on training classes sets how much weight college
+  production gets, so a weak signal shrinks toward the comparator. The report
+  states the measured gain or loss; the grade makes no claim beyond it.
