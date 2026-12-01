@@ -132,3 +132,67 @@ a descriptive reference. This change only raises the bar.
   the module there again after a change.
 - Use: the market baseline (rookie ADP proxy) for Phase 2 and 3 tests, and the
   "model minus market" view. Private use only (PG-002).
+
+## PG-009 Phase 1 model specification (frozen 2026-12-01, before any fit)
+
+Everything below is fixed before the first model fit. The gate (PG-007 and its
+amendment) is scored once. A change after that score is a new specification
+and needs a new, later test class.
+
+### College source and identity
+
+- Production comes from one source for every class: ESPN college player box
+  scores (sportsdataverse release `espn_cfb_player_box`, CC BY 4.0), seasons
+  2004-2025, summed to athlete-season totals. Team totals come from the same
+  files (sum over the team's players per season). CollegeFootballData season
+  statistics agree with these on 98% of receiving seasons (2012-2019) but cover
+  almost nothing before 2008, so they are not used for features.
+- A pick links to an ESPN college athlete by, in order: (1) the
+  CollegeFootballData draft record's `collegeAthleteId`, if that identifier has
+  a box-score season in the four seasons before the draft; (2) a unique
+  normalized-name match among athletes of the record's `collegeId` team in the
+  four seasons before the draft. No match, or more than one, is "no college
+  statistics". Only the draft class, pick, name, and college are used.
+- Seasons used: the two seasons before the draft year (`d-1`, `d-2`), on any
+  team. Class 2005 has only 2004.
+
+### Inputs (allow-list)
+
+Only these inputs enter the model. Nothing else from the label table does.
+
+- Draft capital: `log(overall_pick)` expanded with a cubic spline
+  (`SplineTransformer`, 4 knots at training-class quantiles).
+- Age: nflverse draft age (years), median-imputed with an indicator.
+- Size: weight and height from the CollegeFootballData draft record.
+- Athletic: 40-yard time from nflverse combine, joined on draft class and
+  pick; missing gets the training median and an indicator.
+- Production, best of the used seasons, by position:
+  - WR and TE: share of team receiving yards; share of team receiving
+    touchdowns; receiving yards per team pass attempt.
+  - RB: scrimmage yards per team play (team rushes plus team passes); share of
+    team receiving yards.
+  - QB: yards per pass attempt (seasons with 100 or more attempts); rushing
+    yards per game.
+  - No college statistics: training median and an indicator.
+- Shares are clipped at the training 1st and 99th percentiles. All inputs are
+  standardized with training-class statistics.
+- Excluded from the gate model: recruiting ratings (no coverage before the
+  2009 class, so the definition would change at the train/test boundary) and
+  ESPN `preDraftRanking`/`preDraftGrade` (kept for the pre-draft pick range).
+
+### Model and comparator
+
+- Per position and format: L2 logistic regression. `C` is chosen from
+  {0.03, 0.1, 0.3, 1, 3} by leave-one-class-out Brier score on the training
+  classes only.
+- The comparator is the same procedure with the draft-capital spline only.
+- Walk-forward, training classes, test classes, gate, bootstrap, and seed are
+  those of PG-007.
+
+### Result rule
+
+- Pass: the full model becomes the headline grade, with sub-grades from its
+  fitted blocks (capital, age, size, athletic, production).
+- Fail: the headline grade is the capital-only model. College blocks are shown
+  only as descriptive percentiles against past prospects, without a claim of
+  predictive value.
