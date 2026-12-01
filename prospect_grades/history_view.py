@@ -11,6 +11,21 @@ import pandas as pd
 from prospect_grades.board_view import STYLE
 
 
+def outcome_label(row):
+    """Final tier, or the tier so far for a career with fewer than four complete seasons.
+
+    With two or more complete seasons the tier so far follows the same rule (second-best
+    season); with one it is that season's tier. Only complete careers train the model.
+    """
+    if not row.censored:
+        return row.outcome_tier
+    seasons = int(row.seasons_complete)
+    if seasons == 0:
+        return "pending"
+    tier = row.outcome_tier if seasons >= 2 else row.best_tier
+    return f"{tier} so far ({seasons} of 4)"
+
+
 def render(graded, tier_table, as_of):
     players = graded.sort_values("grade", ascending=False)
     rows = [{
@@ -26,7 +41,7 @@ def render(graded, tier_table, as_of):
         "tier": row.tier,
         "p_starter": round(float(row.p_starter), 3),
         "p_elite": round(float(row.p_elite), 3),
-        "outcome": "pending" if row.censored else row.outcome_tier,
+        "outcome": outcome_label(row),
         "outcome_value": round(float(row.y), 2),
         "censored": bool(row.censored),
     } for row in players.itertuples(index=False)]
@@ -63,7 +78,7 @@ th[aria-sort="descending"]::after { content: " ▼"; }
   <ul>
     <li><strong>As issued</strong>: each class is graded by the model fit only on classes whose results were known before that draft. No later information enters a grade.</li>
     <li><strong>Scout</strong> is the grade from ESPN's pre-draft rank alone. <strong>College</strong> is how much college production and age moved it. <strong>Grade</strong> is the result, out of 4, against the best prospects at the same position.</li>
-    <li><strong>Outcome</strong>: the tier of the player's second-best season in NFL years 1-4, against his position (12 teams: elite = top 6 QB/TE or top 12 RB/WR; starter = top 12 or 24; contributor = top 18 or 36). Value is the mean of the best two seasons (1.00 = elite line). "pending" means four seasons are not complete.</li>
+    <li><strong>Outcome</strong>: the tier of the player's second-best season in NFL years 1-4, against his position (12 teams: elite = top 6 QB/TE or top 12 RB/WR; starter = top 12 or 24; contributor = top 18 or 36). Value is the mean of the best two seasons (1.00 = elite line). For a career with fewer than four complete seasons, the page shows the tier so far, for example "elite so far (2 of 4)"; "pending" means no complete season yet. Only complete careers train the model and count in the tier table.</li>
     <li>Only drafted players are graded. These classes were also used to choose the method, so the tier results are a description, not a proof.</li>
   </ul>
 </section>
@@ -148,9 +163,10 @@ document.getElementById("head").addEventListener("keydown", (event) => {
 
 const tierOrder = Object.fromEntries(tierNames.map((t, i) => [t, i]));
 const outcomeOrder = { elite: 0, starter: 1, contributor: 2, none: 3, pending: 4 };
+const outcomeRank = (o) => outcomeOrder[o.split(" ")[0]] + (o.includes("so far") ? 0.5 : 0);
 function value(p, key) {
   if (key === "tier") return tierOrder[p.tier];
-  if (key === "outcome") return outcomeOrder[p.outcome];
+  if (key === "outcome") return outcomeRank(p.outcome);
   return p[key];
 }
 
@@ -174,7 +190,7 @@ function draw() {
     <td>${p.board_rank ?? "–"}</td><td>${p.pick}</td><td>${p.scout_grade.toFixed(2)}</td><td>${signed(p.adjustment)}</td>
     <td class="headline">${p.grade.toFixed(2)}</td>
     <td class="left"><span class="badge-tier grade-tier-${esc(p.tier)}">${esc(p.tier)}</span></td>
-    <td>${pct(p.p_starter)}</td><td>${pct(p.p_elite)}</td><td class="left tier-${esc(p.outcome)}">${esc(p.outcome)}</td>
+    <td>${pct(p.p_starter)}</td><td>${pct(p.p_elite)}</td><td class="left tier-${esc(p.outcome.split(" ")[0])}">${esc(p.outcome)}</td>
     <td>${p.censored ? "–" : p.outcome_value.toFixed(2)}</td></tr>`).join("");
 }
 draw();

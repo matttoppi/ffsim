@@ -1,4 +1,4 @@
-"""League-free prospect grade model (PG-015).
+"""League-free prospect grade model (PG-015, PG-016).
 
 Scout prior (ESPN rank, monotone) + capped, penalized college adjustment ->
 expected position-relative value `E` -> grade out of 4 and tier chances.
@@ -121,6 +121,18 @@ class ProfileInputs:
         return np.column_stack(blocks)
 
 
+SCALE_FLOOR = 0.15  # PG-016: weight of the college adjustment for the lowest-ranked prospects
+
+
+def scout_scale(scout, anchors):
+    """PG-016: the college adjustment grows with the scout expectation (more for highly ranked prospects)."""
+    return SCALE_FLOOR + (1 - SCALE_FLOOR) * np.clip(np.asarray(scout, dtype=float) / anchors, 0, 1)
+
+
+def _scaled_profile(profile, frame, scout, anchors):
+    return profile.transform(frame) * scout_scale(scout, anchors)[:, None]
+
+
 def _ridge(features, target, penalty):
     gram = features.T @ features + penalty * np.eye(features.shape[1])
     return np.linalg.solve(gram, features.T @ target)
@@ -165,13 +177,15 @@ class ValueModel:
         self.penalty = penalty if penalty is not None else self._choose_penalty(train)
         self.profile = ProfileInputs().fit(train)
         residual = train.y.to_numpy(dtype=float) - self.scout.predict(train)
-        self.weights = _ridge(self.profile.transform(train), residual, self.penalty)
+        train_anchors = np.array([self.anchors[p] for p in train.position])
+        self.weights = _ridge(_scaled_profile(self.profile, train, self.scout.predict(train), train_anchors),
+                              residual, self.penalty)
         fitted = self._expected(train)
         self.link = TierLink().fit(fitted["expected"], train.outcome_tier)
         self.scout_link = TierLink().fit(np.maximum(fitted["scout"], 0), train.outcome_tier)
         self.capital = ScoutPrior(pick_basis).fit(train)
         classes = sorted(train.draft_class.unique())
-        self.identifier = f"value_pg015:classes_{classes[0]}-{classes[-1]}"
+        self.identifier = f"value_pg016:classes_{classes[0]}-{classes[-1]}"
         return self
 
     def _choose_penalty(self, train):
@@ -183,17 +197,22 @@ class ValueModel:
                 inner, fold = train[train.draft_class.ne(held_out)], train[train.draft_class.eq(held_out)]
                 scout = ScoutPrior().fit(inner)
                 profile = ProfileInputs().fit(inner)
-                weights = _ridge(profile.transform(inner), inner.y.to_numpy(dtype=float) - scout.predict(inner), penalty)
-                anchors = np.array([scout.anchor(p) for p in fold.position])
-                adjustment = np.clip(profile.transform(fold) @ weights, -ADJUSTMENT_CAP * anchors, ADJUSTMENT_CAP * anchors)
-                errors.append((np.maximum(scout.predict(fold) + adjustment, 0) - fold.y.to_numpy(dtype=float)) ** 2)
+                inner_anchors = {p: scout.anchor(p) for p in POSITIONS}
+                inner_scout = scout.predict(inner)
+                weights = _ridge(_scaled_profile(profile, inner, inner_scout, np.array([inner_anchors[p] for p in inner.position])),
+                                 inner.y.to_numpy(dtype=float) - inner_scout, penalty)
+                anchors = np.array([inner_anchors[p] for p in fold.position])
+                fold_scout = scout.predict(fold)
+                adjustment = np.clip(_scaled_profile(profile, fold, fold_scout, anchors) @ weights,
+                                     -ADJUSTMENT_CAP * anchors, ADJUSTMENT_CAP * anchors)
+                errors.append((np.maximum(fold_scout + adjustment, 0) - fold.y.to_numpy(dtype=float)) ** 2)
             scores[penalty] = float(np.mean(np.concatenate(errors)))
         return min(scores, key=scores.get)
 
     def _expected(self, frame):
         scout = self.scout.predict(frame)
         anchors = np.array([self.anchors[p] for p in frame.position])
-        adjustment = np.clip(self.profile.transform(frame) @ self.weights, -ADJUSTMENT_CAP * anchors,
+        adjustment = np.clip(_scaled_profile(self.profile, frame, scout, anchors) @ self.weights, -ADJUSTMENT_CAP * anchors,
                              ADJUSTMENT_CAP * anchors)
         return {"scout": scout, "adjustment": adjustment, "expected": np.maximum(scout + adjustment, 0),
                 "anchor": np.array([self.grade_anchors[p] for p in frame.position])}

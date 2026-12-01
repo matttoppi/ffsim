@@ -578,3 +578,52 @@ classes are therefore not a clean test of this specification.
   grades: RB 0.67, WR 0.78. Starter AUC on mature classes: RB ours 0.863,
   actual pick 0.853, Broadly 0.876; WR ours 0.755, actual pick 0.793,
   Broadly 0.853. The WR gap is the largest known weakness of the model.
+
+## PG-016 College adjustment scaled by rank; candidates frozen for the 2023 test (2026-12-01)
+
+A second council review (Claude Fable 5.2, GPT-6.2 Astra, Gemini 4 Neon)
+looked for better methods, with Broadly's published RB and WR grades and
+online research, after the owner asked for grades built on football data
+and adjusted for the level of competition.
+
+- Change: the college adjustment is scaled by the scout expectation. Each
+  row of the standardized college inputs is multiplied by
+  `0.15 + 0.85 * clip(scout / A_pos, 0, 1)` when the penalty is chosen, when
+  the ridge is fit, and when a prospect is graded. Reason, found on classes
+  2005-2013 before any test (Gemini): for WRs ranked in the top 32, college
+  production correlates +0.50 with the outcome and the outcome spread is
+  0.59; for WRs ranked 201 or worse, +0.02 and 0.19. One shared weight let
+  late-round zeros flatten the effect for top prospects.
+- Walk-forward 2014-2022 (exploratory; these classes have now been used for
+  many tries): RMSE 0.379 against 0.383 for PG-015 and 0.388 for the rank
+  alone; better than PG-015 in 99.2% of class resamples and 7 of 9 classes.
+  Reproduced independently. Mature tier outcomes stay in order
+  (Generational 5 players, 100% starters; Elite 31, 45%; Upside 70, 36%;
+  Draftable 111, 21%; Avoid 174, 6%; Undraftable 320, 3%).
+- Rejected (no gain on 2014-2022 in three independent tests): opponent
+  adjustment of production by SP+ defense (40-58% of resamples), team SP+
+  offense as an input (0-1%), a power-conference flag (45%), production by
+  age 20, final-season touchdowns. Level of competition is already priced by
+  the scouts' rank, and share-of-team inputs partly cancel it. The SP+ and
+  SRS files stay cached for later use.
+- WR gap to Broadly. On WRs taken in picks 1-64 the model beats the actual
+  pick (AUC 0.73 against 0.64) and Broadly reaches 0.81; on later picks the
+  pick itself carries the information (0.88). Broadly grades after the draft.
+  No tested college input closes the rest of the gap; film or route data
+  (not available) may.
+- Frozen candidates for the prospective test (decided now, scored once with
+  the 2023 class after 15 February 2027, each against PG-016, adopted only
+  with lower squared error on the new classes and, for a WR input, lower WR
+  error):
+  1. WR early declare: 1 when the draft class minus the first season with a
+     box-score line is 3 or less.
+  2. WR opponent-adjusted, age-adjusted dominator (`age_opp_dom`, Gemini's
+     definition in its council reply of 2026-12-01).
+  3. ESPN rank cap raised from 100 to 250.
+- Rule for later ideas: screen on classes 2005-2013 first and require the
+  same sign; fix the list before scoring; require a class-resample win
+  share of 97.5% or more on retrospective tests.
+- Outcomes so far: for careers with fewer than four complete seasons the
+  past-classes page shows the tier so far ("elite so far (2 of 4)"); with
+  one season it is that season's tier. Only complete careers train the
+  model or count in tier results.

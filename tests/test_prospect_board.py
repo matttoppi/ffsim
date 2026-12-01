@@ -312,6 +312,24 @@ class ValueModelTest(unittest.TestCase):
         self.assertEqual(int(graded.draft_class.min()), first)
 
 
+class ScoutScaleTest(unittest.TestCase):
+    def test_college_weight_grows_with_the_scout_expectation_and_is_bounded(self):
+        scale = value_model.scout_scale([-0.1, 0.0, 0.5, 1.0, 2.0], np.ones(5))
+        np.testing.assert_allclose(scale, [0.15, 0.15, 0.575, 1.0, 1.0])
+
+
+class OutcomeLabelTest(unittest.TestCase):
+    def label(self, **row):
+        defaults = {"censored": True, "seasons_complete": 2, "outcome_tier": "starter", "best_tier": "elite"}
+        return history_view.outcome_label(pd.Series({**defaults, **row}))
+
+    def test_incomplete_careers_show_the_tier_so_far(self):
+        self.assertEqual(self.label(), "starter so far (2 of 4)")
+        self.assertEqual(self.label(seasons_complete=1, outcome_tier="none"), "elite so far (1 of 4)")
+        self.assertEqual(self.label(seasons_complete=0), "pending")
+        self.assertEqual(self.label(censored=False, seasons_complete=4), "starter")
+
+
 class HistoryTest(unittest.TestCase):
     def test_tier_table_uses_mature_classes_only(self):
         graded = pd.DataFrame({
