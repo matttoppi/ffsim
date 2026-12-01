@@ -446,3 +446,86 @@ compare with.
   the comparison the owner asked for.
 - Past grades are private like all grades (PG-002): the page and the file are
   output only and are not committed.
+
+## PG-015 League-free prospect grade (frozen 2026-12-01, before any fit of this form)
+
+The owner decided on 2026-12-01, after a council review (Claude Fable 5.2,
+GPT-6.2 Astra, Gemini 4 Neon), that a prospect grade does not depend on
+league settings and is not ESPN's rank alone. This entry replaces PG-011 as
+the board's headline and PG-014's scale. League translation is a later,
+separate step. The council's exploratory runs used classes 2014-2022 with
+similar forms (paired-MSE win share against rank alone 96-99%); those
+classes are therefore not a clean test of this specification.
+
+### Target
+
+- Scoring: nflverse regular-season `fantasy_points_ppr`; points per game; a
+  season qualifies with 8 or more games. The pool for each season and
+  position is every qualifying player-season with a player identifier at QB,
+  RB (FB counts as RB), WR, and TE, drafted or not.
+- Cutoff ranks (12 teams, standard lineup): QB and TE elite 6, starter 12,
+  contributor 18; RB and WR elite 12, starter 24, contributor 36.
+- Season value: `max(0, PPG - PPG[contributor]) / (PPG[elite] - PPG[contributor])`,
+  capped at 2, where `PPG[k]` is the points per game of rank `k` at the
+  position that season. A season that does not qualify is 0.
+- Outcome `y`: the mean of the two highest season values in NFL years 1-4.
+  Outcome tier: the tier of the second-best season (elite, starter,
+  contributor, none). Maturity and censoring as PG-005.
+
+### Inputs
+
+- Scout prior: `r = min(ESPN preDraftRanking, 100)`, an "outside the top 100
+  or unranked" flag, and the monotone basis `b1 = log(105 / (r + 5))`,
+  `b2 = max(0, log(35 / (r + 5)))`.
+- College profile (fantasy-specific inputs): QB rushing yards per game; RB
+  scrimmage yards per team play and share of team receiving yards; WR and TE
+  receiving yards per team pass attempt; age at every position; one "no
+  college statistics" flag. Training medians fill gaps; inputs are clipped
+  at the training 1st and 99th percentiles and standardized by position.
+- Not model inputs (descriptive only): 40-yard time, recruiting rating,
+  height, weight, QB yards per pass attempt.
+
+### Model
+
+1. Scout prior: least squares on `y` with position intercepts, a shared
+   flag coefficient, and per-position slopes on `b1` and `b2` that are
+   non-negative (the curve never rises as the rank gets worse) and are
+   pulled toward the pooled slopes by a fixed penalty (weight 50).
+2. College adjustment: ridge regression of the scout residual on the
+   position's profile inputs. The penalty is chosen from {1, 3, 10, 30, 100,
+   300} by leave-one-class-out squared error on the training classes.
+3. Cap: the adjustment is clipped to plus or minus 0.25 times `A_pos`, the
+   scout expectation at rank 1 for the position. This stops a rushing QB
+   from jumping the scale on college statistics alone.
+4. Expected value `E = max(0, scout + adjustment)`.
+5. Tier chances: a cumulative logit over the tiers on `E`
+   (`P(tier >= k) = sigmoid(a_k + b * E)`), fit on the training classes, so
+   that the elite chance borrows strength from the other tiers.
+6. Draft-capital view ("grade if picked at X"): the scout-prior form with the
+   actual pick, `p = min(pick, 262)`, `b1 = log(267 / (p + 5))`,
+   `b2 = max(0, log(37 / (p + 5)))`.
+7. Training: mature classes only; walk-forward as PG-007 for past classes.
+
+### Scale and tiers
+
+- Grade (position-relative): `4 * (1 - exp(-2 * E / A_pos))`, two decimals;
+  sort by the unrounded value. A rank-1 scout expectation grades about 3.46;
+  4.00 is never reached. The scout grade (rank only) uses the same map.
+- Tiers (provisional; set on classes already used): Generational 3.55 or
+  more, Elite 3.00, Upside 2.35, Draftable 1.50, Avoid 0.80, Undraftable
+  below. The board shows each tier's observed hit rates.
+
+### Validation
+
+- Exploratory (classes already used): walk-forward 2014-2022, paired
+  squared error of the grade model against the scout prior alone, 2,000
+  class resamples, seed 2027; Brier of the tier chances; Spearman by
+  position. Reported, not a gate.
+- Prospective test, once: after 15 February 2027, score class 2023 (the first
+  class that matures after this entry). If the grade model's squared error
+  on `y` is higher than the scout prior's, the headline becomes the scout
+  prior until a new specification. Each later class is scored the same way
+  and added to the record.
+- Fixed list of the owner's examples, reported and never used for tuning:
+  Kyle Pitts, Ja'Marr Chase, DeVonta Smith, Jaylen Waddle, Tutu Atwell,
+  Justin Jefferson, Brock Bowers, Jayden Daniels.
