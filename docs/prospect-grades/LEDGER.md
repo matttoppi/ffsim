@@ -9,7 +9,9 @@ College production does relate to outcomes on its own.
 Phase 1b (pre-draft model with the projected pick and college production,
 PG-011): complete on 2026-12-01. The pre-draft grade is this model.
 Phase 2 (2027 pre-draft board): built on 2026-12-01 (PG-012, PG-013). Not
-frozen; the board is rebuilt from new ESPN snapshots until the draft.
+frozen; the board is rebuilt from new ESPN snapshots until the draft. A
+league-free grade out of 4 with tiers replaced the league-specific grade on
+2026-12-01 (PG-015).
 
 ## Done
 
@@ -38,6 +40,15 @@ frozen; the board is rebuilt from new ESPN snapshots until the draft.
   and at picks 10/32/64/100, descriptive sub-grades, and similar past
   prospects. Output: `output/prospect_grades/board/board_<date>.html` and
   `.json`; 19 s. `--freeze` writes a read-only copy (PG-013).
+
+- `python -m prospect_grades history`: as-issued league-free grades (PG-015)
+  for 1,034 drafted QB/RB/WR/TE (classes 2014-2026), the tier outcome table,
+  the exploratory evaluation, and `output/prospect_grades/history/past_classes.html`
+  (one sortable list of every class); 44 s. `board` needs this file.
+- Council review (2026-12-01; Claude Fable 5.2, GPT-6.2 Astra, Gemini 4
+  Neon): league-free target, ESPN rank as a monotone scout prior, a capped
+  college adjustment, one model for all positions, an expected-value grade.
+  Recorded as PG-015 before the fit.
 
 ## Validation (as of 2026-12-01)
 
@@ -110,8 +121,18 @@ frozen; the board is rebuilt from new ESPN snapshots until the draft.
   times higher in Superflex. QB and TE elite chances are nearly flat across
   ranks (PG-013). The PG-011 QB model is calibrated in sample (rank 1-10:
   0.18 predicted, 0.16 observed in Duck).
+- League-free grade (PG-015, exploratory on classes already used, 2014-2022,
+  711 players): RMSE 0.383 against 0.388 for ESPN rank alone; wins in 99.4%
+  of class resamples and 7 of 9 classes; Spearman rises at every position.
+  With one grade anchor for all positions (PG-015 second amendment), mature
+  tier outcomes rise in order: Generational 4 players, 100% starters; Elite
+  27, 56%; Upside 69, 32%; Draftable 123, 22%; Avoid 153, 6%; Undraftable
+  335, 3%.
+- Against Broadly's published grades (after the draft): starter AUC RB 0.863
+  ours against 0.876 his; WR 0.755 against 0.853 (the actual pick alone:
+  0.793). WR is the weakest position of the model.
 - Tests: `tests/test_prospect_grades.py` (28) and `tests/test_prospect_board.py`
-  (21) pass.
+  (29) pass; 125 in the suite.
 
 ## Next step
 
@@ -119,8 +140,10 @@ Keep the daily ESPN snapshots running, rebuild the board as ESPN adds
 prospects (the early-entry deadline is mid-January 2027), and add birth dates
 and combine 40 times with a supplement file when they are known. Freeze the
 board shortly before the 2027 draft (late April) and record the hash here.
-Before that freeze, run `snapshot` and `labels` again after 15 February 2027,
-so the 2023 class (mature then) enters the fit.
+After 15 February 2027: run `snapshot`, `labels`, `college`, and `history`
+again, then score the PG-015 prospective test on the 2023 class once and
+record it here (if the grade model's squared error is higher than the scout
+prior's, the headline becomes the scout prior). Then freeze the board.
 Then Phase 3: the post-draft update against the frozen board.
 
 ## Open items

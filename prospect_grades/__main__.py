@@ -9,7 +9,8 @@ from ffsim.paths import PROJECT_ROOT
 
 import numpy as np
 
-from prospect_grades import baseline, board, board_view, college, college_sources, grade_engine, market, model, pick_range, sources
+from prospect_grades import (baseline, board, board_view, college, college_sources, history, history_view, market,
+                             model, pick_range, sources, value_model)
 from prospect_grades.formats import load_formats
 from prospect_grades.labels import build_labels, drafted_sample
 from prospect_grades.paths import OUTPUT_DIR, derived_dir, raw_dir
@@ -23,7 +24,7 @@ GATE_POSITIONS = ("RB", "WR")
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m prospect_grades")
-    parser.add_argument("command", choices=("snapshot", "labels", "baseline", "market-snapshot", "college", "gate", "predraft", "board"))
+    parser.add_argument("command", choices=("snapshot", "labels", "baseline", "market-snapshot", "college", "gate", "predraft", "board", "history"))
     parser.add_argument("--as-of", type=date.fromisoformat, default=date.today())
     parser.add_argument("--supplement", type=Path, help="board: CSV with extra prospect fields or ranked prospects")
     parser.add_argument("--freeze", action="store_true", help="board: also write a frozen copy that is never overwritten")
@@ -39,6 +40,7 @@ def main(argv=None):
         "college": run_college,
         "gate": run_gate,
         "predraft": run_predraft,
+        "history": run_history,
     }[args.command](args.as_of)
 
 
@@ -236,13 +238,12 @@ def run_board(as_of, supplement_path=None, freeze=False):
         sources_record[name] = {"sha256": board.file_digest(derived_dir() / name)}
     prospects = board.prospect_production(prospects, box_files, draft_year)
 
-    train = grade_engine.training_frame(labels, inputs)
-    headline = grade_engine.PreDraftModel().fit(train)
-    post_draft = grade_engine.DraftCapitalModel().fit(train)
+    past = load_current_history()
+    sources_record[history.HISTORY_FILE] = {"sha256": board.file_digest(derived_dir() / history.HISTORY_FILE)}
+    frame = history.value_frame(labels, inputs, as_of)
+    grade_model = value_model.ValueModel().fit(frame[~frame.censored])
     pick_model = pick_range.PickRangeModel().fit(pick_range.calibration_pairs(inputs))
-    formats = [{"format_id": f.format_id, "league_name": f.league_name, "teams": f.teams} for f in load_formats()]
-    document = board.build_board(as_of, draft_year, prospects, inputs, labels, headline, post_draft, pick_model,
-                                 sources_record, formats)
+    document = board.build_board(as_of, draft_year, prospects, inputs, past, grade_model, pick_model, sources_record)
     html = board_view.render(document)
     target = OUTPUT_DIR / "board"
     target.mkdir(parents=True, exist_ok=True)
@@ -252,6 +253,38 @@ def run_board(as_of, supplement_path=None, freeze=False):
     if freeze:
         frozen_dir, digest = board.freeze(document, html, as_of)
         print(f"frozen: {frozen_dir} (board.json sha256 {digest})")
+
+
+def _input_digests():
+    return {name: board.file_digest(derived_dir() / name) for name in ("labels.parquet", "inputs.parquet")}
+
+
+def run_history(as_of):
+    """As-issued league-free grades for past classes, the tier table, and the past-classes page (PG-015)."""
+    labels = pd.read_parquet(derived_dir() / "labels.parquet")
+    inputs = pd.read_parquet(derived_dir() / "inputs.parquet")
+    graded = value_model.walk_forward(history.value_frame(labels, inputs, as_of))
+    graded.to_parquet(derived_dir() / history.HISTORY_FILE, index=False)
+    (derived_dir() / f"{history.HISTORY_FILE}.json").write_text(json.dumps(_input_digests(), indent=2))
+    target = OUTPUT_DIR / "history"
+    target.mkdir(parents=True, exist_ok=True)
+    table = history.tier_table(graded)
+    evaluation = history.exploratory_evaluation(graded)
+    table.to_csv(target / "tier_outcomes.csv", index=False)
+    (target / "exploratory_evaluation.json").write_text(json.dumps(evaluation, indent=2))
+    (target / "past_classes.html").write_text(history_view.render(graded, table, as_of))
+    print(markdown_table(table))
+    print(json.dumps(evaluation, indent=2))
+    print(f"past classes: {len(graded)} players -> {target / 'past_classes.html'}")
+
+
+def load_current_history():
+    """As-issued grades, refused if labels or inputs changed since they were computed."""
+    past = history.load_history()
+    record = derived_dir() / f"{history.HISTORY_FILE}.json"
+    if not record.exists() or json.loads(record.read_text()) != _input_digests():
+        raise SystemExit("labels or inputs changed since the past-class grades were made; run `history` again.")
+    return past
 
 
 def markdown_table(frame):

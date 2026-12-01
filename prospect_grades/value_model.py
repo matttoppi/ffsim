@@ -1,0 +1,242 @@
+"""League-free prospect grade model (PG-015).
+
+Scout prior (ESPN rank, monotone) + capped, penalized college adjustment ->
+expected position-relative value `E` -> grade out of 4 and tier chances.
+"""
+
+import numpy as np
+import pandas as pd
+from scipy.optimize import lsq_linear, minimize
+
+from prospect_grades.baseline import MIN_TRAINING_CLASSES, training_classes
+from prospect_grades.value_target import POSITIONS, TIERS
+
+
+RANK_CAP = 100
+PICK_CAP = 262
+SLOPE_PENALTY = 50.0
+PROFILE_PENALTIES = (1.0, 3.0, 10.0, 30.0, 100.0, 300.0)
+ADJUSTMENT_CAP = 0.25
+GRADE_ANCHOR_QUANTILE = 0.99  # PG-015 amendments: one anchor, the top 1% scout expectation over all positions
+PROFILE = {
+    "QB": ["rush_yards_per_game", "age"],
+    "RB": ["scrimmage_yards_per_team_play", "rec_yards_share", "age"],
+    "WR": ["rec_yards_per_team_pass", "age"],
+    "TE": ["rec_yards_per_team_pass", "age"],
+}
+PROFILE_COLUMNS = sorted({column for columns in PROFILE.values() for column in columns})
+GRADE_TIERS = (
+    ("Generational", 3.55),
+    ("Elite", 3.00),
+    ("Upside", 2.35),
+    ("Draftable", 1.50),
+    ("Avoid", 0.80),
+    ("Undraftable", -np.inf),
+)
+
+
+def rank_basis(frame):
+    rank = pd.to_numeric(frame.espn_pre_draft_ranking, errors="coerce").astype(float)
+    outside = (rank.isna() | (rank > RANK_CAP)).to_numpy(dtype=float)
+    capped = rank.where(outside == 0, RANK_CAP).clip(1, RANK_CAP).to_numpy()
+    return np.log(105 / (capped + 5)), np.maximum(0, np.log(35 / (capped + 5))), outside
+
+
+def pick_basis(frame):
+    pick = pd.to_numeric(frame.overall_pick, errors="coerce").astype(float).clip(1, PICK_CAP).to_numpy()
+    return np.log(267 / (pick + 5)), np.maximum(0, np.log(37 / (pick + 5))), np.zeros(len(pick))
+
+
+def grade_value(expected, anchor):
+    return 4 * (1 - np.exp(-2 * np.maximum(np.asarray(expected, dtype=float), 0) / anchor))
+
+
+def grade_tier(grade):
+    return next(name for name, lowest in GRADE_TIERS if grade >= lowest)
+
+
+class ScoutPrior:
+    """y ~ position intercept + non-negative per-position slopes (pulled to pooled) on a monotone basis."""
+
+    def __init__(self, basis=rank_basis):
+        self.basis = basis
+
+    def _columns(self, frame, pooled):
+        b1, b2, outside = self.basis(frame)
+        onehot = np.column_stack([frame.position.to_numpy() == p for p in POSITIONS]).astype(float)
+        if pooled:
+            return np.column_stack([onehot, b1, b2, outside])
+        return np.column_stack([onehot, onehot * b1[:, None], onehot * b2[:, None], outside])
+
+    def fit(self, train):
+        y = train.y.to_numpy(dtype=float)
+        n = len(POSITIONS)
+        pooled = lsq_linear(self._columns(train, True), y,
+                            bounds=([-np.inf] * n + [0, 0, -np.inf], [np.inf] * (n + 3))).x
+        design = self._columns(train, False)
+        weight = np.sqrt(SLOPE_PENALTY)
+        penalty_rows = np.zeros((2 * n, design.shape[1]))
+        targets = np.zeros(2 * n)
+        for index in range(2 * n):
+            penalty_rows[index, n + index] = weight
+            targets[index] = weight * pooled[n + index // n]
+        lower = [-np.inf] * n + [0] * (2 * n) + [-np.inf]
+        self.params = lsq_linear(np.vstack([design, penalty_rows]), np.concatenate([y, targets]),
+                                 bounds=(lower, [np.inf] * design.shape[1])).x
+        return self
+
+    def predict(self, frame):
+        return self._columns(frame, False) @ self.params
+
+    def anchor(self, position):
+        """Expected value at rank (or pick) 1 for a position."""
+        return float(self.predict(pd.DataFrame({"position": [position], "espn_pre_draft_ranking": [1.0],
+                                                "overall_pick": [1]}))[0])
+
+
+class ProfileInputs:
+    """Position blocks of standardized profile inputs plus one "no college statistics" flag."""
+
+    def fit(self, train):
+        self.stats = {}
+        for position, columns in PROFILE.items():
+            group = train[train.position.eq(position)]
+            for column in columns:
+                values = pd.to_numeric(group[column], errors="coerce").astype(float)
+                low, high = values.quantile(0.01), values.quantile(0.99)
+                median = values.median()
+                cleaned = values.fillna(median).clip(low, high)
+                self.stats[(position, column)] = (median, low, high, cleaned.mean(), cleaned.std() or 1.0)
+        return self
+
+    def transform(self, frame):
+        blocks = []
+        for position, columns in PROFILE.items():
+            mask = frame.position.eq(position).to_numpy()
+            for column in columns:
+                median, low, high, mean, scale = self.stats[(position, column)]
+                values = pd.to_numeric(frame[column], errors="coerce").astype(float).fillna(median).clip(low, high)
+                blocks.append(np.where(mask, (values.to_numpy() - mean) / scale, 0.0))
+        blocks.append(frame.college_athlete_id.isna().to_numpy(dtype=float))
+        return np.column_stack(blocks)
+
+
+def _ridge(features, target, penalty):
+    gram = features.T @ features + penalty * np.eye(features.shape[1])
+    return np.linalg.solve(gram, features.T @ target)
+
+
+class TierLink:
+    """Cumulative logit: P(tier >= k) = sigmoid(a_k + b * E), k = contributor, starter, elite."""
+
+    def fit(self, expected, tiers):
+        levels = np.array([TIERS.index(t) for t in tiers])
+        expected = np.asarray(expected, dtype=float)
+
+        def loss(params):
+            cuts, slope = np.sort(params[:3])[::-1], params[3]
+            probabilities = self._cumulative(cuts, slope, expected)
+            bounds = np.column_stack([np.ones(len(expected)), probabilities, np.zeros(len(expected))])
+            chosen = bounds[np.arange(len(levels)), levels] - bounds[np.arange(len(levels)), levels + 1]
+            return -np.sum(np.log(np.clip(chosen, 1e-12, 1)))
+
+        result = minimize(loss, np.array([-1.0, -2.0, -3.0, 3.0]), method="Nelder-Mead",
+                          options={"maxiter": 5000, "xatol": 1e-6, "fatol": 1e-8})
+        self.cuts, self.slope = np.sort(result.x[:3])[::-1], result.x[3]
+        return self
+
+    @staticmethod
+    def _cumulative(cuts, slope, expected):
+        return 1 / (1 + np.exp(-(cuts[None, :] + slope * expected[:, None])))
+
+    def chances(self, expected):
+        cumulative = self._cumulative(self.cuts, self.slope, np.asarray(expected, dtype=float))
+        return {"contributor": cumulative[:, 0], "starter": cumulative[:, 1], "elite": cumulative[:, 2]}
+
+
+class ValueModel:
+    def fit(self, train, penalty=None):
+        self.scout = ScoutPrior().fit(train)
+        self.anchors = {p: self.scout.anchor(p) for p in POSITIONS}
+        # `y` is already measured against each position's own elite line, so one anchor gives a tier the same
+        # meaning at every position (a per-position anchor graded top TEs above their record).
+        shared = float(np.quantile(self.scout.predict(train), GRADE_ANCHOR_QUANTILE))
+        self.grade_anchors = {p: shared for p in POSITIONS}
+        self.penalty = penalty if penalty is not None else self._choose_penalty(train)
+        self.profile = ProfileInputs().fit(train)
+        residual = train.y.to_numpy(dtype=float) - self.scout.predict(train)
+        self.weights = _ridge(self.profile.transform(train), residual, self.penalty)
+        fitted = self._expected(train)
+        self.link = TierLink().fit(fitted["expected"], train.outcome_tier)
+        self.scout_link = TierLink().fit(np.maximum(fitted["scout"], 0), train.outcome_tier)
+        self.capital = ScoutPrior(pick_basis).fit(train)
+        classes = sorted(train.draft_class.unique())
+        self.identifier = f"value_pg015:classes_{classes[0]}-{classes[-1]}"
+        return self
+
+    def _choose_penalty(self, train):
+        scores = {}
+        classes = sorted(train.draft_class.unique())
+        for penalty in PROFILE_PENALTIES:
+            errors = []
+            for held_out in classes:
+                inner, fold = train[train.draft_class.ne(held_out)], train[train.draft_class.eq(held_out)]
+                scout = ScoutPrior().fit(inner)
+                profile = ProfileInputs().fit(inner)
+                weights = _ridge(profile.transform(inner), inner.y.to_numpy(dtype=float) - scout.predict(inner), penalty)
+                anchors = np.array([scout.anchor(p) for p in fold.position])
+                adjustment = np.clip(profile.transform(fold) @ weights, -ADJUSTMENT_CAP * anchors, ADJUSTMENT_CAP * anchors)
+                errors.append((np.maximum(scout.predict(fold) + adjustment, 0) - fold.y.to_numpy(dtype=float)) ** 2)
+            scores[penalty] = float(np.mean(np.concatenate(errors)))
+        return min(scores, key=scores.get)
+
+    def _expected(self, frame):
+        scout = self.scout.predict(frame)
+        anchors = np.array([self.anchors[p] for p in frame.position])
+        adjustment = np.clip(self.profile.transform(frame) @ self.weights, -ADJUSTMENT_CAP * anchors,
+                             ADJUSTMENT_CAP * anchors)
+        return {"scout": scout, "adjustment": adjustment, "expected": np.maximum(scout + adjustment, 0),
+                "anchor": np.array([self.grade_anchors[p] for p in frame.position])}
+
+    def predict(self, frame):
+        parts = self._expected(frame)
+        chances = self.link.chances(parts["expected"])
+        out = pd.DataFrame({
+            "scout_value": parts["scout"],
+            "adjustment": parts["adjustment"],
+            "expected": parts["expected"],
+            "scout_grade": grade_value(parts["scout"], parts["anchor"]),
+            "grade": grade_value(parts["expected"], parts["anchor"]),
+            "p_contributor": chances["contributor"],
+            "p_starter": chances["starter"],
+            "p_elite": chances["elite"],
+        }, index=frame.index)
+        out["tier"] = [grade_tier(g) for g in out.grade]
+        return out
+
+    def capital_grade(self, position, picks):
+        """Grade if drafted at each pick (draft-capital view)."""
+        frame = pd.DataFrame({"position": position, "overall_pick": np.asarray(picks)})
+        return grade_value(self.capital.predict(frame), self.grade_anchors[position])
+
+
+def walk_forward(frame, first_class=None, log=print):
+    """As-issued predictions: each class from mature classes known before its draft (PG-007)."""
+    mature = frame[~frame.censored]
+    mature_classes = set(mature.draft_class)
+    rows = []
+    for target in sorted(frame.draft_class.unique()):
+        if first_class and target < first_class:
+            continue
+        classes = training_classes(target, mature_classes)
+        if len(classes) < MIN_TRAINING_CLASSES:
+            continue
+        fitted = ValueModel().fit(mature[mature.draft_class.isin(classes)])
+        test = frame[frame.draft_class.eq(target)]
+        predicted = fitted.predict(test)
+        scout_chances = fitted.scout_link.chances(np.maximum(predicted.scout_value, 0))
+        rows.append(pd.concat([test, predicted], axis=1).assign(
+            scout_p_starter=scout_chances["starter"], scout_p_elite=scout_chances["elite"],
+            profile_penalty=fitted.penalty, training_classes=f"{classes[0]}-{classes[-1]}"))
+        log(f"as-issued {target}: trained on {classes[0]}-{classes[-1]}, penalty {fitted.penalty}")
+    return pd.concat(rows, ignore_index=True)

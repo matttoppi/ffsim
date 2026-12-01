@@ -1,4 +1,4 @@
-"""The pre-draft board (PG-012, PG-013).
+"""The pre-draft board (PG-012, PG-013, PG-015).
 
 The board is built from saved files only: a dated ESPN prospect snapshot
 (PG-008 market directory) and, optionally, a supplement CSV. It never fetches
@@ -16,12 +16,13 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from prospect_grades import college, college_sources, market, model, sources
+from prospect_grades import college, college_sources, market, model, sources, value_model
 from prospect_grades.paths import PACKAGE_DIR, raw_dir
 from prospect_grades.pick_range import DRAWS, SEED, PickDistribution, PickRangeModel, calibration_pairs, standard_normals
 
 
 FIXED_PICKS = (10, 32, 64, 100)
+GRADE_INPUTS = ["espn_pre_draft_ranking", "college_athlete_id", *value_model.PROFILE_COLUMNS]
 SIMILAR_COUNT = 5
 SIMILAR_RANK_WEIGHT = 2.0
 SUPPLEMENT_FIELDS = ("college", "birth_date", "height_in", "weight_lb", "forty", "college_athlete_id")
@@ -225,47 +226,76 @@ def similar_prospects(prospect, pool, count=SIMILAR_COUNT):
     return pool.iloc[order].assign(distance=distance[order])
 
 
-def similar_rows(neighbours, outcomes):
-    """Attach outcomes (per format) to matched past prospects."""
+def similar_rows(neighbours, past):
+    """Attach league-free outcomes and as-issued grades to matched past prospects."""
     rows = []
     for player in neighbours.itertuples(index=False):
-        tiers = outcomes.get((player.draft_class, player.overall_pick), {})
+        record = past.get((player.draft_class, player.overall_pick), {})
         rows.append({
             "name": player.player_name,
             "draft_class": int(player.draft_class),
             "board_rank": int(player.espn_pre_draft_ranking),
             "overall_pick": int(player.overall_pick),
             "distance": round(float(player.distance), 2),
-            "outcome": tiers,
+            "grade": record.get("grade"),
+            "tier": record.get("tier"),
+            "outcome_tier": record.get("outcome_tier"),
+            "outcome_value": record.get("y"),
         })
     return rows
 
 
-def outcome_lookup(labels):
-    mature = labels[~labels.censored]
-    lookup = {}
-    for row in mature[["draft_class", "overall_pick", "format_id", "label_tier"]].itertuples(index=False):
-        lookup.setdefault((row.draft_class, row.overall_pick), {})[row.format_id] = row.label_tier or "none"
-    return lookup
+def past_lookup(history):
+    """(class, pick) -> as-issued grade, tier, and league-free outcome."""
+    columns = ["draft_class", "overall_pick", "grade", "tier", "outcome_tier", "y"]
+    return {
+        (row.draft_class, row.overall_pick): {"grade": round(float(row.grade), 2), "tier": row.tier,
+                                              "outcome_tier": row.outcome_tier, "y": round(float(row.y), 2)}
+        for row in history[columns].itertuples(index=False)
+    }
 
 
 # --- Board -------------------------------------------------------------------
 
 
-def build_board(as_of, draft_year, prospects, past_inputs, labels, headline, post_draft, pick_model,
-                sources, formats, draws=DRAWS, seed=SEED):
-    """One board document. `prospects` already carries production and the board rank."""
+def grade_prospect(model, prospect):
+    """PG-015 grade for one prospect: scout view, college adjustment, grade, tier, and chances."""
+    frame = pd.DataFrame([{column: prospect.get(column) for column in ["position", *GRADE_INPUTS]}])
+    for column in GRADE_INPUTS:
+        if column != "college_athlete_id":
+            frame[column] = pd.to_numeric(frame[column], errors="coerce").astype(float)
+    row = model.predict(frame).iloc[0]
+    return {
+        "scout_grade": round(float(row.scout_grade), 2),
+        "college_adjustment": round(float(row.grade - row.scout_grade), 2),
+        "grade": round(float(row.grade), 2),
+        "grade_unrounded": float(row.grade),
+        "tier": row.tier,
+        "expected_value": round(float(row.expected), 3),
+        "p_contributor": float(row.p_contributor),
+        "p_starter": float(row.p_starter),
+        "p_elite": float(row.p_elite),
+    }
+
+
+def build_board(as_of, draft_year, prospects, past_inputs, history, model, pick_model, sources,
+                draws=DRAWS, seed=SEED):
+    """One board document (PG-012, PG-013, PG-015). `prospects` carry production and the board rank.
+
+    `history` holds the as-issued grades and league-free outcomes of past classes.
+    """
     normals = standard_normals(draws, seed)
-    mature_keys = labels[~labels.censored][["draft_class", "overall_pick"]].drop_duplicates()
+    past = past_lookup(history)
+    mature_keys = history.loc[~history.censored, ["draft_class", "overall_pick"]]
     pool = past_inputs.merge(mature_keys, on=["draft_class", "overall_pick"])
     pool = pool[pool.espn_pre_draft_ranking.notna()]
-    outcomes = outcome_lookup(labels)
     rows = []
     for prospect in prospects.sort_values("board_rank").to_dict("records"):
         prospect["espn_pre_draft_ranking"] = prospect["board_rank"]
         prospect["age"] = draft_age(prospect.get("birth_date"), draft_year)
         distribution = pick_model.distribution(prospect["position"], prospect["board_rank"], normals)
         neighbours = similar_prospects(prospect, pool[pool.position.eq(prospect["position"])])
+        capital = model.capital_grade(prospect["position"], distribution.picks)
         rows.append({
             "name": prospect["name"],
             "position": prospect["position"],
@@ -278,25 +308,28 @@ def build_board(as_of, draft_year, prospects, past_inputs, labels, headline, pos
             "board_date": prospect["board_date"],
             "college_seasons_used": _plain(prospect.get("college_seasons_used")),
             "projected_pick": distribution.summary(),
-            "grade": headline.grade(prospect, distribution),
-            "draft_capital_over_range": post_draft.grade(prospect, distribution),
-            "draft_capital_at_pick": {str(p): post_draft.grade(prospect, PickDistribution.fixed(p)) for p in FIXED_PICKS},
+            "grade": grade_prospect(model, prospect),
+            "capital_grade_over_range": round(float(np.mean(capital)), 2),
+            "capital_grade_at_pick": {str(p): round(float(model.capital_grade(prospect["position"], [p])[0]), 2)
+                                      for p in FIXED_PICKS},
             "subgrades": descriptive_subgrades(prospect, past_inputs),
-            "similar": similar_rows(neighbours, outcomes),
+            "similar": similar_rows(neighbours, past),
         })
+    from prospect_grades.history import tier_table
+    tiers = tier_table(history)
     return {
         "board": {
             "draft_year": draft_year,
             "as_of": as_of.isoformat(),
             "built_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
             "code_commit": _git_commit(),
-            "engines": {"headline": headline.identifier, "post_draft": post_draft.identifier},
-            "headline_penalties": getattr(headline, "penalties", None),
-            "headline_is_placeholder": bool(headline.placeholder),
+            "model": model.identifier,
+            "profile_penalty": model.penalty,
+            "grade_anchors": {p: round(v, 4) for p, v in model.grade_anchors.items()},
+            "tiers": tiers.astype(object).where(tiers.notna(), None).to_dict("records"),
             "monte_carlo": {"draws": draws, "seed": seed},
             "pick_range_model": {"parameters": [round(float(v), 4) for v in pick_model.params],
                                  "calibration_classes": f"{pick_model.classes[0]}-{pick_model.classes[-1]}"},
-            "formats": formats,
             "sources": sources,
             "frozen": False,
         },
@@ -308,10 +341,8 @@ def file_digest(path):
     return hashlib.sha256(Path(path).read_bytes()).hexdigest()
 
 
-def freeze(document, html, as_of, allow_placeholder=False):
+def freeze(document, html, as_of):
     """Write a frozen board under the board directory; never overwrite (PG-013)."""
-    if document["board"]["headline_is_placeholder"] and not allow_placeholder:
-        raise SystemExit("The headline engine is a placeholder; a frozen board needs the real engine.")
     target = board_dir() / f"{document['board']['draft_year']}" / as_of.isoformat()
     if target.exists():
         raise SystemExit(f"A board is already frozen for {as_of}: {target}")

@@ -11,7 +11,7 @@ from unittest import mock
 import numpy as np
 import pandas as pd
 
-from prospect_grades import board, board_view, grade_engine, market, pick_range
+from prospect_grades import board, board_view, history, history_view, market, pick_range, value_model, value_target
 from prospect_grades.pick_range import LAST_PICK, PickDistribution, PickRangeModel
 
 
@@ -208,54 +208,164 @@ class DescriptiveTest(unittest.TestCase):
         self.assertEqual(nearest.player_name.iloc[0], best.player_name)
 
 
-class RecordingEngine:
-    """Fake engine that records what the board passes to it."""
+def synthetic_value_frame(seed=11, classes=range(2005, 2023), censored_from=2019):
+    """Past picks with a league-free outcome that falls with rank and rises with a college input."""
+    rng = np.random.default_rng(seed)
+    rows = []
+    for draft_class in classes:
+        for position in ("QB", "RB", "WR", "TE"):
+            for pick in range(1, 262, 9):
+                rank = float(np.clip(round(pick * np.exp(rng.normal(0, 0.3))), 1, 300))
+                share = rng.uniform(0.1, 0.4)
+                y = max(0.0, 1.2 - 0.25 * np.log(rank) + 1.5 * (share - 0.25) + rng.normal(0, 0.3))
+                tier = "elite" if y > 1.0 else "starter" if y > 0.6 else "contributor" if y > 0.3 else "none"
+                rows.append({"draft_class": draft_class, "overall_pick": pick, "position": position,
+                             "player_name": f"{position}{draft_class}-{pick}", "y": y, "outcome_tier": tier,
+                             "censored": draft_class >= censored_from, "espn_pre_draft_ranking": rank,
+                             "college_athlete_id": "1", "age": float(rng.integers(20, 24)),
+                             "rec_yards_share": share, "rec_yards_per_team_pass": 10 * share,
+                             "scrimmage_yards_per_team_play": 5 * share, "rush_yards_per_game": 100 * share})
+    return pd.DataFrame(rows)
 
-    def __init__(self, identifier, placeholder=False):
-        self.identifier, self.placeholder, self.calls = identifier, placeholder, []
 
-    def grade(self, prospect, picks):
-        self.calls.append((dict(prospect), picks))
-        value = 1 / (1 + float(np.mean(picks.picks)))
-        return {"fmt": {"starter": value, "elite": value / 2}}
+class ValueTargetTest(unittest.TestCase):
+    def stats(self):
+        rows = []
+        for position, count in (("QB", 20), ("RB", 40), ("WR", 40), ("TE", 20)):
+            for index in range(count):
+                rows.append({"player_id": f"{position}{index}", "position": position, "season": 2020,
+                             "games": 10, "fantasy_points_ppr": 10.0 * (count - index)})
+        rows.append({"player_id": "short", "position": "WR", "season": 2020, "games": 7, "fantasy_points_ppr": 999.0})
+        return pd.DataFrame(rows)
+
+    def test_season_value_is_zero_at_the_contributor_line_and_one_at_the_elite_line(self):
+        values = value_target.season_values(self.stats()).set_index("player_id")
+        self.assertAlmostEqual(values.loc["QB5", "value"], 1.0)    # rank 6: elite line
+        self.assertAlmostEqual(values.loc["QB17", "value"], 0.0)   # rank 18: contributor line
+        self.assertTrue(1.0 < values.loc["WR0", "value"] <= value_target.VALUE_CAP)
+        self.assertEqual((values.loc["WR11", "tier"], values.loc["WR12", "tier"]), ("elite", "starter"))
+        self.assertNotIn("short", values.index)  # fewer than 8 games
+
+    def test_outcome_is_the_mean_of_the_two_best_seasons_and_the_second_best_tier(self):
+        values = pd.DataFrame({"player_id": "p", "season": [2020, 2021, 2022], "value": [1.5, 0.5, 0.2],
+                               "tier": ["elite", "starter", "contributor"], "position": "WR", "ppg": 0.0})
+        picks = pd.DataFrame({"draft_class": [2020, 2020], "overall_pick": [1, 2], "gsis_id": ["p", None]})
+        out = value_target.player_outcomes(picks, values, date(2026, 12, 1)).set_index("overall_pick")
+        self.assertAlmostEqual(out.loc[1, "y"], 1.0)
+        self.assertEqual(out.loc[1, "outcome_tier"], "starter")
+        self.assertEqual((out.loc[2, "y"], out.loc[2, "outcome_tier"]), (0.0, "none"))
+        self.assertFalse(out.loc[1, "censored"])
+
+    def test_incomplete_seasons_do_not_count(self):
+        values = pd.DataFrame({"player_id": "p", "season": [2025, 2026], "value": [0.4, 1.8],
+                               "tier": ["contributor", "elite"], "position": "WR", "ppg": 0.0})
+        picks = pd.DataFrame({"draft_class": [2025], "overall_pick": [1], "gsis_id": ["p"]})
+        out = value_target.player_outcomes(picks, values, date(2026, 12, 1)).iloc[0]
+        self.assertAlmostEqual(out.y, 0.2)  # 2026 is not complete before 15 February 2027
+        self.assertTrue(out.censored)
 
 
-def tiny_board(headline, post_draft):
+class ValueModelTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.frame = synthetic_value_frame()
+        cls.train = cls.frame[~cls.frame.censored]
+        cls.model = value_model.ValueModel().fit(cls.train)
+
+    def test_scout_prior_never_rises_as_the_rank_gets_worse(self):
+        ranks = np.arange(1, 160)
+        for position in ("QB", "RB", "WR", "TE"):
+            frame = pd.DataFrame({"position": position, "espn_pre_draft_ranking": ranks})
+            self.assertTrue((np.diff(self.model.scout.predict(frame)) <= 1e-9).all(), position)
+
+    def test_grade_is_below_four_has_a_tier_and_ordered_chances(self):
+        out = self.model.predict(self.train)
+        self.assertTrue(((out.grade >= 0) & (out.grade < 4)).all())
+        self.assertTrue((out.p_elite <= out.p_starter + 1e-12).all() and (out.p_starter <= out.p_contributor + 1e-12).all())
+        self.assertEqual(set(out.tier) - {name for name, _ in value_model.GRADE_TIERS}, set())
+
+    def test_college_adjustment_is_capped(self):
+        out = self.model.predict(self.train.assign(rec_yards_share=5.0, rec_yards_per_team_pass=50.0))
+        anchors = self.train.position.map(self.model.anchors)
+        self.assertTrue((out.adjustment.abs() <= value_model.ADJUSTMENT_CAP * anchors + 1e-9).all())
+
+    def test_a_better_college_profile_raises_the_grade(self):
+        prospect = self.train[self.train.position.eq("WR")].iloc[[0]].assign(espn_pre_draft_ranking=30.0)
+        low = self.model.predict(prospect.assign(rec_yards_share=0.12, rec_yards_per_team_pass=1.2)).grade.iloc[0]
+        high = self.model.predict(prospect.assign(rec_yards_share=0.38, rec_yards_per_team_pass=3.8)).grade.iloc[0]
+        self.assertGreater(high, low)
+
+    def test_capital_grade_falls_with_the_pick(self):
+        grades = self.model.capital_grade("WR", [5, 32, 100, 250])
+        self.assertTrue((np.diff(grades) < 0).all())
+
+    def test_a_class_is_graded_only_from_classes_known_before_its_draft(self):
+        frame = synthetic_value_frame(classes=range(2005, 2016), censored_from=2030)
+        first = 2005 + 6 + 3
+        graded = value_model.walk_forward(frame, log=lambda _: None)
+        changed = frame.copy()
+        later = changed.draft_class.ge(first - 3)
+        changed.loc[later, "y"] = 0.0
+        changed.loc[later, "outcome_tier"] = "none"
+        regraded = value_model.walk_forward(changed, log=lambda _: None)
+        np.testing.assert_allclose(graded[graded.draft_class.eq(first)].grade, regraded[regraded.draft_class.eq(first)].grade)
+        self.assertEqual(int(graded.draft_class.min()), first)
+
+
+class HistoryTest(unittest.TestCase):
+    def test_tier_table_uses_mature_classes_only(self):
+        graded = pd.DataFrame({
+            "tier": ["Elite", "Elite", "Elite"], "censored": [False, False, True],
+            "p_starter": [0.8, 0.6, 0.9], "p_elite": [0.3, 0.2, 0.5],
+            "outcome_tier": ["elite", "none", "elite"],
+        })
+        elite = history.tier_table(graded).set_index("tier").loc["Elite"]
+        self.assertEqual((elite.players, elite.starter_rate, elite.predicted_starter), (2, 0.5, 0.7))
+
+    def test_past_classes_page_embeds_the_data_safely(self):
+        graded = value_model.walk_forward(synthetic_value_frame(classes=range(2005, 2016)), log=lambda _: None)
+        graded = graded.assign(player_name="</script>x")
+        html = history_view.render(graded, history.tier_table(graded), date(2026, 12, 1))
+        self.assertNotIn("</script>x", html)
+        self.assertIn("Generational", html)
+
+
+def tiny_board():
     pool = DescriptiveTest().pool()
-    labels = pool[["draft_class", "overall_pick"]].assign(format_id="fmt", censored=False, label_tier="starter")
+    past = pool[["draft_class", "overall_pick", "player_name"]].assign(
+        censored=False, grade=3.1, tier="Elite", outcome_tier="starter", y=0.7, p_starter=0.5, p_elite=0.2)
     prospects = pd.DataFrame([{
         "name": "Test Receiver", "position": "WR", "college": "State", "board_rank": 12.0,
         "board_source": "ESPN draft rankings", "board_date": "2026-12-01", "birth_date": "2005-01-01",
         "college_athlete_id": "11", "rec_yards_share": 0.31, "rec_yards_per_team_pass": 2.4,
         "height_in": 74.0, "weight_lb": 200.0,
     }])
+    model = value_model.ValueModel().fit(synthetic_value_frame(classes=range(2005, 2013)))
     pick_model = PickRangeModel().fit(synthetic_pairs())
-    return board.build_board(date(2026, 12, 1), 2027, prospects, pool, labels, headline, post_draft, pick_model,
-                             {"prospects": {"source": "test", "snapshot_date": "2026-12-01"}},
-                             [{"format_id": "fmt", "league_name": "Test", "teams": 10}], draws=200)
+    return board.build_board(date(2026, 12, 1), 2027, prospects, pool, past, model, pick_model,
+                             {"prospects": {"source": "test", "snapshot_date": "2026-12-01"}}, draws=200)
 
 
-class BoardContractTest(unittest.TestCase):
-    def test_engine_receives_rank_source_date_age_production_and_the_pick_distribution(self):
-        headline, post_draft = RecordingEngine("headline"), RecordingEngine("post")
-        document = tiny_board(headline, post_draft)
-        prospect, picks = headline.calls[0]
-        self.assertEqual(prospect["espn_pre_draft_ranking"], 12.0)
-        self.assertEqual((prospect["board_source"], prospect["board_date"], prospect["age"]),
-                         ("ESPN draft rankings", "2026-12-01", 22))
-        self.assertEqual(prospect["rec_yards_share"], 0.31)
-        self.assertEqual(len(picks.picks), 200)
-        fixed = [p for _, p in post_draft.calls if len(p.picks) == 1]
-        self.assertEqual(sorted(int(p.picks[0]) for p in fixed), sorted(board.FIXED_PICKS))
-        row = document["prospects"][0]
+class BoardTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.document = tiny_board()
+
+    def test_row_has_scout_college_grade_tier_capital_and_similar(self):
+        row = self.document["prospects"][0]
+        grade = row["grade"]
+        self.assertAlmostEqual(grade["college_adjustment"], round(grade["grade"] - grade["scout_grade"], 2), delta=0.011)
+        self.assertIn(grade["tier"], {name for name, _ in value_model.GRADE_TIERS})
         self.assertEqual(row["college_athlete_id"], "11")
-        self.assertEqual(set(row["draft_capital_at_pick"]), {str(p) for p in board.FIXED_PICKS})
+        self.assertEqual(set(row["capital_grade_at_pick"]), {str(p) for p in board.FIXED_PICKS})
+        self.assertGreater(row["capital_grade_at_pick"]["10"], row["capital_grade_at_pick"]["100"])
         self.assertEqual(len(row["similar"]), board.SIMILAR_COUNT)
-        self.assertEqual(row["similar"][0]["outcome"], {"fmt": "starter"})
+        self.assertEqual((row["similar"][0]["tier"], row["similar"][0]["outcome_tier"]), ("Elite", "starter"))
         self.assertIn("percentile", row["subgrades"]["production"][0])
+        self.assertEqual(len(self.document["board"]["tiers"]), len(value_model.GRADE_TIERS))
 
     def test_view_embeds_the_board_safely(self):
-        document = tiny_board(RecordingEngine("h"), RecordingEngine("p"))
+        document = json.loads(json.dumps(self.document))
         document["prospects"][0]["name"] = "</script><b>x"
         html = board_view.render(document)
         self.assertNotIn("</script><b>", html)
@@ -269,7 +379,7 @@ class FreezeTest(unittest.TestCase):
         patcher = mock.patch.dict(os.environ, {"PROSPECT_GRADES_BOARD_DIR": self.directory.name})
         patcher.start()
         self.addCleanup(patcher.stop)
-        self.document = tiny_board(RecordingEngine("h"), RecordingEngine("p"))
+        self.document = BoardTest.document if hasattr(BoardTest, "document") else tiny_board()
 
     def tearDown(self):
         for path in Path(self.directory.name).rglob("*"):
@@ -285,45 +395,6 @@ class FreezeTest(unittest.TestCase):
         self.assertFalse(os.access(target / "board.json", os.W_OK))
         with self.assertRaises(SystemExit):
             board.freeze(self.document, html, date(2027, 4, 20))
-
-    def test_freeze_refuses_a_placeholder_engine(self):
-        self.document["board"]["headline_is_placeholder"] = True
-        with self.assertRaises(SystemExit):
-            board.freeze(self.document, "", date(2027, 4, 21))
-
-
-class EngineTest(unittest.TestCase):
-    @classmethod
-    def setUpClass(cls):
-        rng = np.random.default_rng(5)
-        rows = []
-        for draft_class in range(2005, 2015):
-            for pick in range(1, 262, 4):
-                rank = float(np.clip(round(pick * np.exp(rng.normal(0, 0.3))), 1, 300))
-                hit = rng.random() < 1 / (1 + np.exp(np.log(pick) - 3))
-                rows.append({"draft_class": draft_class, "overall_pick": pick, "position": "WR", "format_id": "fmt",
-                             "starter_hit": hit, "elite_hit": hit and rng.random() < 0.4,
-                             "espn_pre_draft_ranking": rank, "age": float(rng.integers(20, 24)),
-                             "college_athlete_id": "1", "rec_yards_share": rng.uniform(0.1, 0.4),
-                             "rec_yards_per_team_pass": rng.uniform(1, 3)})
-        cls.train = pd.DataFrame(rows)
-
-    def test_draft_capital_grade_falls_with_the_pick(self):
-        engine = grade_engine.DraftCapitalModel().fit(self.train)
-        early = engine.grade({"position": "WR"}, PickDistribution.fixed(5))["fmt"]["starter"]
-        late = engine.grade({"position": "WR"}, PickDistribution.fixed(200))["fmt"]["starter"]
-        self.assertGreater(early, late)
-
-    def test_predraft_grade_reads_the_rank_and_ignores_the_slot(self):
-        engine = grade_engine.PreDraftModel().fit(self.train)
-        prospect = {"position": "WR", "espn_pre_draft_ranking": 10.0, "age": None, "college_athlete_id": "1",
-                    "rec_yards_share": 0.3, "rec_yards_per_team_pass": 2.0}
-        top = engine.grade(prospect, PickDistribution.fixed(250))["fmt"]
-        later = engine.grade(dict(prospect, espn_pre_draft_ranking=150.0), PickDistribution.fixed(5))["fmt"]
-        self.assertGreater(top["starter"], later["starter"])
-        self.assertTrue(0 <= top["elite"] <= top["starter"] <= 1)
-        self.assertFalse(engine.placeholder)
-
 
 if __name__ == "__main__":
     unittest.main()
