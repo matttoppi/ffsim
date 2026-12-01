@@ -9,3 +9,5 @@ output/
 
 node_modules/
 web/dist/
+
+data/prospect_grades/

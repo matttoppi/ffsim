@@ -1,0 +1,98 @@
+# Prospect grades: decisions
+
+Durable decisions only. Each entry states the rule, the reason, and what would
+change it. PG-004 through PG-007 were fixed on 2026-12-01, before any outcome
+label or hit rate was computed.
+
+## PG-001 Package boundary
+
+`prospect_grades/` is a package beside `ffsim`. It may import `ffsim.scoring`.
+`ffsim` must not import `prospect_grades`. Grades are offline research and do
+not enter the redraft draft engine or its completed-roster objective. A later
+dynasty integration needs its own decision.
+
+## PG-002 Data terms and storage
+
+- Use is private. Pro Football Reference data reaches us through nflverse
+  (`draft_picks`, `combine`). Sports Reference terms restrict machine-learning
+  use of its data; the owner accepted private use on 2026-12-01. Any public
+  release of grades needs a new decision and a licence-clean source for draft
+  picks (CollegeFootballData has picks from 1967) and athletic testing.
+- Raw source files are never committed. The data root is `data/prospect_grades/`
+  (ignored) or `PROSPECT_GRADES_DATA_DIR`. A manifest in the data root records
+  each file's URL, SHA-256, size, and download time.
+- Play-by-play is reduced to per-season counts at download time; the raw files
+  are not kept.
+
+## PG-003 League scoring
+
+- Each NFL regular season is re-scored with `ffsim.scoring.score_raw_stats`
+  under each league's Sleeper settings in `prospect_grades/formats.json`.
+- nflverse season fields map as in `ffsim/simulation/empirical.py`
+  (`fumbles_total`, `fumbles_lost_total`, `special_teams_tds`, return yards,
+  summed two-point conversions, `fumble_recovery_tds`).
+- 40+ and 50+ yard touchdowns and pick-sixes come from play-by-play with the
+  rules of `tools/extract_scoring_events.py`.
+- `st_ff` and `st_fum_rec` (special-teams fumbles forced and recovered by an
+  offensive player) have no source and score zero. Any other nonzero league
+  key that the season data cannot supply stops the build.
+- Rows with no player identifier (team totals) are dropped. `FB` counts as `RB`.
+
+## PG-004 Season tiers
+
+- Players are ranked by points per game in the regular season. A season
+  qualifies with at least 8 games. A season that does not qualify, or has no
+  statistics, has no tier and zero value.
+- The pool is every qualifying NFL player-season at QB, RB, WR, and TE in that
+  season, drafted or not.
+- Starting slots are `teams` times each roster slot. Dedicated slots (QB, RB,
+  WR, TE) fill first by points per game. Flex slots then fill from the best
+  remaining eligible players, most restrictive slot type first, `SUPER_FLEX`
+  last. `starters[p]` is the number of position-`p` players who start.
+- Tiers, by points-per-game rank `r` at the position:
+  - elite: `r <= ceil(teams * dedicated_slots[p] / 2)`;
+  - starter: `r <= starters[p]`;
+  - contributor: `r <= ceil(1.5 * starters[p])`;
+  - otherwise none.
+- Replacement points per game is the value of rank `starters[p]`. Season value
+  is `max(0, points_per_game - replacement)`.
+
+## PG-005 Player outcome label
+
+- Years 1-4 are the NFL seasons from the draft year to the draft year + 3.
+- Label tier: the tier of the second-best season in years 1-4, that is, at least
+  two seasons at that tier or better. Binary labels: `starter_hit`,
+  `elite_hit`. The value label is the mean of the two highest season values.
+- A class is mature when its fourth season is complete. A season `s` is
+  complete when the as-of date is on or after 15 February of `s + 1`. Classes
+  that are not mature keep their partial outcome, are marked `censored`, and
+  are not used to train or test.
+
+## PG-006 Sample and identity
+
+- The sample starts from nflverse draft picks: classes 2005 and later, drafted
+  as QB, RB, WR, or TE (FB excluded).
+- The NFL identifier is the pick's `gsis_id`, else the `players` table matched on
+  `pfr_id`. A pick with no identifier and zero career games is a true zero
+  outcome. A pick with career games but no joined statistics is an identity
+  failure: it is listed in the report and must be resolved before a model
+  claim.
+
+## PG-007 Draft-capital baseline and the Phase 1 gate
+
+- Baseline: for each position, format, and label, a logistic regression on the
+  log of the overall pick.
+- Walk-forward: class `v` is predicted by a model trained only on mature classes
+  `2005 <= c <= v - 4` (outcomes known before the `v` draft). At least six
+  training classes are required, so the first predicted class is 2014. The
+  comparator is the training-class base rate.
+- Phase 1 gate (predeclared; one primary comparison):
+  - Label `starter_hit`, format `duck_10t_1qb`, positions RB and WR pooled
+    (each position keeps its own model).
+  - Test classes: every mature class from 2014 at evaluation time (2014-2022
+    before 15 February 2027).
+  - Metric: Brier score, paired by player, model minus draft-capital baseline.
+  - Uncertainty: 2,000 bootstrap resamples of draft classes, seed 2027.
+  - Pass: the model's Brier score is lower in at least 90% of resamples.
+  - All other positions, formats, and labels are descriptive only. The three
+    formats score the same careers and are not independent evidence.
