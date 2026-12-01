@@ -627,3 +627,39 @@ and adjusted for the level of competition.
   past-classes page shows the tier so far ("elite so far (2 of 4)"); with
   one season it is that season's tier. Only complete careers train the
   model or count in tier results.
+
+## PG-017 Route data, target data, and more scouting grades: not adopted (2026-12-01)
+
+The owner asked for route data and more scouting grades to improve WR
+grades. A third council review (Claude Fable 5.2, GPT-6.2 Astra, Gemini 4
+Neon) researched sources and tested candidates: screened on classes
+2005-2013 first, then one fixed list scored on 2014-2022.
+
+- College targets (ESPN play-by-play, sportsdataverse, CC BY 4.0, reduced
+  to receiver-game rows in `derived/college_targets/`): target share, yards
+  per target, EPA per target, third-down and red-zone target share. Several
+  passed the 2005-2013 screen, then lost to PG-016 in 7 or 8 of 9 classes
+  (0-2% of class resamples). The data also drifts: the receiver is named
+  on 53-95% of incomplete passes by season, and in 2024 only 22% of team
+  games name half of them.
+- Route data (yards per route run): no free or licence-clean college
+  source. PFF (PFF+ Annual $99.99, Pro $199.99 with an API) charts college
+  games from the 2014 season, so classes before 2015 have no routes and the
+  walk-forward cannot be trained on it yet; its terms allow a private model
+  only during an active subscription and restrict retention. SIS DataHub
+  costs $999.99 a year. In the one published side-by-side (Fantasy Life,
+  in-sample), yards per route run correlates 0.35 with NFL points per game
+  and yards per team pass attempt, already an input, 0.36. Not adopted.
+- Scouting grades: ESPN `preDraftGrade` is the rank on another scale
+  (within-class Spearman 0.998 or more) and its top values drift down over
+  time; no gain in any form (best 47% of resamples). NFL.com grades,
+  consensus boards (Arif Hasan, NFL Mock Draft Database, Grinding the Mocks,
+  Jack Lichtenstein), and the PFF board have no history before 2014-2019
+  and no open reuse licence, so they cannot be trained or tested
+  walk-forward. A second board correlates about 0.82 with ESPN and does not
+  supply film-level information. Weighting scouts more is not supported:
+  the model already learns the balance.
+- Later use: a dated consensus board can replace the single ESPN rank as
+  the 2027+ board rank once a dated history exists; PFF yards per route run
+  can be shown as a descriptive sub-grade from the owner's own exports.
+- PG-016 and its three frozen candidates stay unchanged.

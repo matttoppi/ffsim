@@ -133,6 +133,10 @@ league-free grade out of 4 with tiers replaced the league-specific grade on
   0.383 (PG-015) and 0.388 (rank alone); better than PG-015 in 99.2% of
   class resamples. Opponent, team-strength, and conference adjustments were
   tested and rejected. Three candidates are frozen for the 2023 test.
+- PG-017 (2026-12-01): college targets from play-by-play, ESPN's cardinal
+  grade, and other scout boards were tested or researched; none beats
+  PG-016. College route data has no free source and no history before the
+  2014 season.
 - Against Broadly's published grades (after the draft): starter AUC RB 0.863
   ours against 0.876 his; WR 0.755 against 0.853 (the actual pick alone:
   0.793). WR is the weakest position of the model.
