@@ -25,6 +25,9 @@ from urllib.request import Request, urlopen
 FANTASYPROS_RANKINGS = "https://api.fantasypros.com/public/v2/json/nfl/{season}/consensus-rankings"
 FANTASYCALC_VALUES = "https://api.fantasycalc.com/values/current"
 FANTASYPROS_REQUEST_INTERVAL = 1.2  # Personal API limit: one request per second.
+ESPN_DRAFT_ATHLETES = "https://sports.core.api.espn.com/v2/sports/football/leagues/nfl/seasons/{year}/draft/athletes"
+ESPN_POSITION_IDS = {"QB": 8, "RB": 9, "WR": 1, "TE": 7}
+ESPN_REQUEST_INTERVAL = 0.1
 
 
 def market_dir():
@@ -98,6 +101,91 @@ def snapshot_market(as_of, api_key, fetch=None, log=print):
     return failures
 
 
+def next_draft_year(as_of):
+    """The NFL draft is in late April; from May the next draft is a year later."""
+    return as_of.year if as_of.month < 5 else as_of.year + 1
+
+
+def snapshot_draft_prospects(as_of, fetch=None, log=print):
+    """Save ESPN's current draft prospect ranking (QB, RB, WR, TE) for the next draft (PG-012).
+
+    ESPN's draft API is public but undocumented, so a failure is logged and
+    retried at the next run like any other source. Returns the failed names.
+    """
+    fetch = fetch or _get_json
+    year = next_draft_year(as_of)
+    file_name = f"espn_draft_prospects_{year}.json"
+    target = market_dir() / as_of.isoformat()
+    target.mkdir(parents=True, exist_ok=True)
+    path = target / f"{file_name}.gz"
+    if path.exists():
+        return []
+    try:
+        prospects = _espn_prospects(year, fetch)
+    except Exception as error:  # noqa: BLE001 - the market files must still be saved
+        log(f"failed {file_name}: {type(error).__name__}: {error}")
+        return [file_name]
+    if not prospects:
+        log(f"not published {file_name}")
+        return []
+    document = {"draft_year": year, "source": "espn_draft_api", "prospects": prospects}
+    body = json.dumps(document, separators=(",", ":")).encode()
+    path.write_bytes(gzip.compress(body, mtime=0))
+    manifest_path = target / "manifest.json"
+    manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {"files": {}}
+    manifest["files"][path.name] = {
+        "url": ESPN_DRAFT_ATHLETES.format(year=year),
+        "sha256_uncompressed": hashlib.sha256(body).hexdigest(),
+        "retrieved_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "source_last_updated": None,
+    }
+    manifest_path.write_text(json.dumps(manifest, indent=2))
+    log(f"saved {path.name} ({len(prospects)} prospects)")
+    return []
+
+
+def _espn_prospects(year, fetch):
+    colleges, prospects = {}, []
+    for position, position_id in ESPN_POSITION_IDS.items():
+        listing = fetch(ESPN_DRAFT_ATHLETES.format(year=year), {"limit": 1000, "position": position_id})
+        for item in listing.get("items", []):
+            athlete = fetch(item["$ref"], {})
+            attributes = {a.get("name"): a.get("value") for a in athlete.get("attributes", [])}
+            college_ref = (athlete.get("college") or {}).get("$ref")
+            if college_ref and college_ref not in colleges:
+                colleges[college_ref] = fetch(college_ref, {}).get("name")
+            prospects.append({
+                "espn_draft_id": str(athlete.get("id")),
+                "college_athlete_id": _last_id((athlete.get("athlete") or {}).get("$ref")),
+                "name": athlete.get("displayName"),
+                "position": position,
+                "overall_rank": _positive(attributes.get("overall")),
+                "position_rank": _positive(attributes.get("rank")),
+                "grade": _positive(attributes.get("grade")),
+                "height_in": athlete.get("height"),
+                "weight_lb": athlete.get("weight"),
+                "college_id": _last_id(college_ref),
+                "college": colleges.get(college_ref),
+            })
+    return prospects
+
+
+def _last_id(ref):
+    return ref.split("?")[0].rstrip("/").rsplit("/", 1)[-1] if ref else None
+
+
+def _positive(value):
+    return value if isinstance(value, (int, float)) and value > 0 else None
+
+
+def _get_json(url, query):
+    time.sleep(ESPN_REQUEST_INTERVAL)
+    separator = "&" if "?" in url else "?"
+    full_url = f"{url}{separator}{urlencode(query)}" if query else url
+    with urlopen(Request(full_url, headers={"Accept": "application/json"}), timeout=60) as response:
+        return json.load(response)
+
+
 def _fetch_json(source, url, query, api_key):
     headers = {"Accept": "application/json"}
     if source == "fantasypros":
@@ -124,6 +212,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     print(f"== {datetime.now().isoformat(timespec='minutes')} -> {market_dir() / args.as_of.isoformat()}")
     failures = snapshot_market(args.as_of, read_env_file(args.env_file, "FANTASYPROS_API_KEY"))
+    failures += snapshot_draft_prospects(args.as_of)
     return 1 if failures else 0
 
 

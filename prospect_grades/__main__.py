@@ -42,6 +42,7 @@ def run_snapshot(as_of):
 
 def run_market_snapshot(as_of):
     failures = market.snapshot_market(as_of, market.read_env_file(PROJECT_ROOT / ".env", "FANTASYPROS_API_KEY"))
+    failures += market.snapshot_draft_prospects(as_of)
     if failures:
         raise SystemExit(f"market snapshot failed for {failures}")
 
