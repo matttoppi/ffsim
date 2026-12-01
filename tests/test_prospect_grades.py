@@ -316,5 +316,29 @@ class NestedModelTest(unittest.TestCase):
         self.assertTrue(predicted.p_model.between(0, 1).all())
 
 
+class ProjectedRankTest(unittest.TestCase):
+    def test_rank_is_capped_at_100_with_one_flag_for_outside_or_unranked(self):
+        frame = pd.DataFrame({"espn_pre_draft_ranking": [5.0, 100.0, 150.0, None]})
+        values, flag = model.projected_rank_inputs(frame)
+        self.assertEqual(values.ravel().tolist(), [5.0, 100.0, 100.0, 100.0])
+        self.assertEqual(flag.ravel().tolist(), [0.0, 0.0, 1.0, 1.0])
+
+    def test_predraft_walk_forward_returns_every_comparison(self):
+        rng = np.random.default_rng(5)
+        rows = []
+        for draft_class in range(2005, 2016):
+            for pick in range(1, 61):
+                rows.append({
+                    "draft_class": draft_class, "overall_pick": pick, "position": "WR", "format_id": "f", "censored": False,
+                    "espn_pre_draft_ranking": pick + rng.integers(-10, 30) if pick < 50 else (150 if pick % 2 else None),
+                    "age": 21.0, "rec_yards_share": rng.normal(0.2, 0.08), "rec_yards_per_team_pass": rng.normal(2, 0.5),
+                    "college_athlete_id": "x", "hit": int(rng.random() < 1 / pick ** 0.5),
+                })
+        predicted = model.predraft_walk_forward(pd.DataFrame(rows), "hit", "f", ["WR"])
+        for column in ("p_predraft", "p_projected_pick_only", "p_college_only", "p_actual_pick_only"):
+            self.assertTrue(predicted[column].between(0, 1).all(), column)
+        self.assertEqual(sorted(predicted.draft_class.unique()), [2014, 2015])
+
+
 if __name__ == "__main__":
     unittest.main()

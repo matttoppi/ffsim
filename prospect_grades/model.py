@@ -1,4 +1,4 @@
-"""Phase 1 walk-forward model and its draft-capital comparator (PG-009, amended).
+"""Walk-forward prospect models (PG-009 amended, PG-011).
 
 The comparator is a logistic regression on a cubic spline of log(pick). The
 full model nests it: the comparator's fitted logit enters as an unpenalized
@@ -27,14 +27,36 @@ SHARES = {"rec_yards_share"}
 PRODUCTION_COLUMNS = {column for columns in PRODUCTION.values() for column in columns}
 
 
+PROJECTED_RANK_CAP = 100
+
+
+def actual_pick_inputs(frame):
+    """Capital inputs after the draft: the actual overall pick."""
+    return frame[["overall_pick"]].to_numpy(dtype=float), None
+
+
+def projected_rank_inputs(frame):
+    """Capital inputs before the draft (PG-011): min(rank, 100) and a "not in the top 100" flag."""
+    rank = frame.espn_pre_draft_ranking.astype(float)
+    outside = rank.isna() | (rank > PROJECTED_RANK_CAP)
+    capped = rank.where(~outside, PROJECTED_RANK_CAP).clip(lower=1, upper=PROJECTED_RANK_CAP)
+    return capped.to_numpy().reshape(-1, 1), outside.to_numpy(dtype=float).reshape(-1, 1)
+
+
 class CapitalModel:
-    def __init__(self, c_value):
+    """Logistic regression on a cubic spline of log(capital), plus an optional flag column."""
+
+    def __init__(self, c_value, capital_inputs=actual_pick_inputs):
         self.c_value = c_value
+        self.capital_inputs = capital_inputs
 
     def fit(self, train, label):
-        log_pick = np.log(train[["overall_pick"]].to_numpy(dtype=float))
-        knots = np.quantile(log_pick, [0.0, 1 / 3, 2 / 3, 1.0]).reshape(-1, 1)
-        self.spline = SplineTransformer(knots=knots, degree=3, extrapolation="linear").fit(log_pick)
+        values, flag = self.capital_inputs(train)
+        log_values = np.log(values)
+        # Knots come from players inside the capped range, so the cap value is not repeated.
+        inside = log_values if flag is None else log_values[flag.ravel() == 0]
+        knots = np.quantile(inside, [0.0, 1 / 3, 2 / 3, 1.0]).reshape(-1, 1)
+        self.spline = SplineTransformer(knots=knots, degree=3, extrapolation="linear").fit(log_values)
         self.base_rate = train[label].mean()
         self.model = None
         if train[label].nunique() == 2:
@@ -42,13 +64,30 @@ class CapitalModel:
         return self
 
     def _design(self, frame):
-        return self.spline.transform(np.log(frame[["overall_pick"]].to_numpy(dtype=float)))
+        values, flag = self.capital_inputs(frame)
+        design = self.spline.transform(np.log(values))
+        return design if flag is None else np.hstack([design, flag])
 
     def logit(self, frame):
         if self.model is None:
             rate = np.clip(self.base_rate, 1e-6, 1 - 1e-6)
             return np.full(len(frame), np.log(rate / (1 - rate)))
         return self.model.decision_function(self._design(frame))
+
+
+class BaseRateModel:
+    """The training base rate; the offset for "college inputs alone"."""
+
+    def __init__(self, *_args, **_kwargs):
+        pass
+
+    def fit(self, train, label):
+        rate = np.clip(train[label].mean(), 1e-6, 1 - 1e-6)
+        self.value = np.log(rate / (1 - rate))
+        return self
+
+    def logit(self, frame):
+        return np.full(len(frame), self.value)
 
 
 class CollegeInputs:
@@ -94,11 +133,12 @@ def _penalized_logistic(offset, features, outcomes, c_value):
 
 
 class FullModel:
-    def __init__(self, position, capital_c, extra_c):
+    def __init__(self, position, capital_c, extra_c, capital_model=CapitalModel, capital_inputs=actual_pick_inputs):
         self.position, self.capital_c, self.extra_c = position, capital_c, extra_c
+        self.capital_model, self.capital_inputs = capital_model, capital_inputs
 
     def fit(self, train, label):
-        self.capital = CapitalModel(self.capital_c).fit(train, label)
+        self.capital = self.capital_model(self.capital_c, self.capital_inputs).fit(train, label)
         self.inputs = CollegeInputs(self.position).fit(train)
         self.params = _penalized_logistic(self.capital.logit(train), self.inputs.transform(train), train[label], self.extra_c)
         return self
@@ -121,14 +161,45 @@ def _leave_one_class_out(train, label, make_model):
     return brier(np.concatenate(predictions), np.concatenate(outcomes))
 
 
-def choose_capital_c(train, label):
-    scores = {c: _leave_one_class_out(train, label, lambda c=c: CapitalModel(c)) for c in CAPITAL_C_GRID}
+def choose_capital_c(train, label, capital_inputs=actual_pick_inputs):
+    scores = {c: _leave_one_class_out(train, label, lambda c=c: CapitalModel(c, capital_inputs)) for c in CAPITAL_C_GRID}
     return min(scores, key=scores.get)
 
 
-def choose_extra_c(train, label, position, capital_c):
-    scores = {c: _leave_one_class_out(train, label, lambda c=c: FullModel(position, capital_c, c)) for c in EXTRA_C_GRID}
+def choose_extra_c(train, label, position, capital_c, capital_model=CapitalModel, capital_inputs=actual_pick_inputs):
+    scores = {
+        c: _leave_one_class_out(train, label, lambda c=c: FullModel(position, capital_c, c, capital_model, capital_inputs))
+        for c in EXTRA_C_GRID
+    }
     return min(scores, key=scores.get)
+
+
+def predraft_walk_forward(frame, label, format_id, positions):
+    """PG-011: pre-draft model, projected-pick comparator, college alone, and the actual-pick ceiling."""
+    data = frame[frame.format_id.eq(format_id) & frame.position.isin(positions)]
+    mature = data[~data.censored]
+    mature_classes = set(mature.draft_class)
+    rows = []
+    for position in positions:
+        group = data[data.position.eq(position)]
+        for target in sorted(group.draft_class.unique()):
+            classes = training_classes(target, mature_classes)
+            if len(classes) < MIN_TRAINING_CLASSES:
+                continue
+            train = mature[mature.position.eq(position) & mature.draft_class.isin(classes)]
+            test = group[group.draft_class.eq(target)].copy()
+            rank_c = choose_capital_c(train, label, projected_rank_inputs)
+            rank_extra_c = choose_extra_c(train, label, position, rank_c, CapitalModel, projected_rank_inputs)
+            alone_c = choose_extra_c(train, label, position, None, BaseRateModel)
+            pick_c = choose_capital_c(train, label)
+            test["p_predraft"] = probability(
+                FullModel(position, rank_c, rank_extra_c, CapitalModel, projected_rank_inputs).fit(train, label).logit(test))
+            test["p_projected_pick_only"] = probability(CapitalModel(rank_c, projected_rank_inputs).fit(train, label).logit(test))
+            test["p_college_only"] = probability(FullModel(position, None, alone_c, BaseRateModel).fit(train, label).logit(test))
+            test["p_actual_pick_only"] = probability(CapitalModel(pick_c).fit(train, label).logit(test))
+            test["predraft_extra_c"] = rank_extra_c
+            rows.append(test)
+    return pd.concat(rows, ignore_index=True)
 
 
 def walk_forward(frame, label, format_id, positions):
