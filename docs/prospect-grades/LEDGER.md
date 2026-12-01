@@ -16,6 +16,8 @@ Phase 1 (college model): not started.
   labels for 1,756 drafted QB/RB/WR/TE (2005-2026) in three formats.
 - `python -m prospect_grades baseline`: walk-forward draft-capital baseline,
   hit rates by pick range, and a report in `output/prospect_grades/`.
+- `python -m prospect_grades market-snapshot`: daily dated market snapshots
+  (PG-008); first snapshot 2026-12-01.
 
 ## Validation (as of 2026-12-01)
 
@@ -57,9 +59,9 @@ draft capital as an input. Evaluate against PG-007.
 
 ## Open items
 
-- Start dated market snapshots (FantasyPros dynasty rankings now, rookie
-  rankings when the 2027 list appears; FantasyCalc 1QB and Superflex values).
-  Old copies cannot be recovered later.
+- Market snapshots run daily since 2026-12-01 (PG-008). The launch agent
+  runs from the `ffsim-prospect-grades` worktree; point it at the new path
+  before that worktree is removed.
 - Phase 1 needs a CollegeFootballData API key (free tier is enough).
 - `docs/draft-intelligence/VALUE_MODEL_BOUNDARIES.md` exists only on
   `feat/draft-intelligence`. Add a prospect-grade row there when the branches

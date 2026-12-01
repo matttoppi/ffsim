@@ -1,11 +1,15 @@
+import json
+import os
+import tempfile
 import unittest
 from datetime import date
+from pathlib import Path
 from unittest import mock
 
 import numpy as np
 import pandas as pd
 
-from prospect_grades import baseline, season_scoring
+from prospect_grades import baseline, market, season_scoring
 from prospect_grades.formats import LeagueFormat, load_formats
 from prospect_grades.labels import build_labels, class_mature, drafted_sample, season_complete
 from prospect_grades.season_scoring import check_scoring_supported, score_seasons
@@ -181,6 +185,34 @@ class WalkForwardTest(unittest.TestCase):
         predicted = baseline.walk_forward(self.labels(), "starter_hit")
         one_class = predicted[predicted.draft_class.eq(2020)].sort_values("overall_pick")
         self.assertTrue(one_class.p_capital.is_monotonic_decreasing)
+
+
+class MarketSnapshotTest(unittest.TestCase):
+    def test_snapshot_saves_dated_files_without_the_api_key_and_keeps_existing_files(self):
+        calls = []
+
+        def fetch(source, url, query):
+            calls.append((source, query.get("type"), query.get("position")))
+            if source == "fantasycalc":
+                return [{"player": {"name": "A"}, "value": 1}]
+            if query["type"] == "rookies" and url.endswith("/2027/consensus-rankings"):
+                return {"players": []}
+            return {"players": [{"player_name": "A"}], "last_updated": "12/01"}
+
+        with tempfile.TemporaryDirectory() as root, mock.patch.dict(os.environ, {"PROSPECT_GRADES_MARKET_DIR": root}), \
+                mock.patch.object(market.time, "sleep"):
+            target = market.snapshot_market(date(2026, 12, 1), fetch=fetch, log=lambda _: None)
+            saved = sorted(path.name for path in target.iterdir())
+            manifest = json.loads((target / "manifest.json").read_text())
+            first_calls = len(calls)
+            market.snapshot_market(date(2026, 12, 1), fetch=fetch, log=lambda _: None)
+
+        self.assertEqual(Path(target).name, "2026-12-01")
+        self.assertIn("fantasypros_rookies_2026_superflex.json.gz", saved)
+        self.assertIn("fantasycalc_dynasty_superflex_12team.json.gz", saved)
+        self.assertNotIn("fantasypros_rookies_2027_1qb.json.gz", saved)
+        self.assertFalse(any("key" in entry["url"].lower() for entry in manifest["files"].values()))
+        self.assertEqual(len(calls) - first_calls, 2)  # only the unpublished 2027 rookie lists are retried
 
 
 if __name__ == "__main__":

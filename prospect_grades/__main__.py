@@ -3,7 +3,7 @@ from datetime import date
 
 import pandas as pd
 
-from prospect_grades import baseline, sources
+from prospect_grades import baseline, market, sources
 from prospect_grades.formats import load_formats
 from prospect_grades.labels import build_labels, drafted_sample
 from prospect_grades.paths import OUTPUT_DIR, derived_dir, raw_dir
@@ -17,14 +17,23 @@ GATE_POSITIONS = ("RB", "WR")
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m prospect_grades")
-    parser.add_argument("command", choices=("snapshot", "labels", "baseline"))
+    parser.add_argument("command", choices=("snapshot", "labels", "baseline", "market-snapshot"))
     parser.add_argument("--as-of", type=date.fromisoformat, default=date.today())
     args = parser.parse_args(argv)
-    {"snapshot": run_snapshot, "labels": run_labels, "baseline": run_baseline}[args.command](args.as_of)
+    {
+        "snapshot": run_snapshot,
+        "labels": run_labels,
+        "baseline": run_baseline,
+        "market-snapshot": run_market_snapshot,
+    }[args.command](args.as_of)
 
 
 def run_snapshot(as_of):
     sources.snapshot(as_of)
+
+
+def run_market_snapshot(as_of):
+    print(f"market snapshot: {market.snapshot_market(as_of)}")
 
 
 def run_labels(as_of):

@@ -107,3 +107,19 @@ information. So the gate's comparator is now the Phase 1 model restricted to
 its draft-capital terms (the same functional form and fitting procedure,
 without the college, age, and athletic inputs). The log-pick baseline stays as
 a descriptive reference. This change only raises the bar.
+
+## PG-008 Market snapshots
+
+- Old market rankings cannot be downloaded later, so a daily job saves the
+  current market under the run date: FantasyPros dynasty rankings (1QB and
+  superflex `OP`), FantasyPros rookie rankings for this season and the next
+  (saved once FantasyPros publishes them), and FantasyCalc dynasty values
+  (10-team 1QB and 12-team superflex).
+- Files are gzip JSON in `PROSPECT_GRADES_MARKET_DIR`, default
+  `~/.local/share/prospect_grades/market/<date>/`, with a manifest. They live
+  outside the repository and its worktrees so that a worktree removal cannot
+  delete them. The FantasyPros API key is never written to a file.
+- The job is the Mac launch agent `com.matt.prospect-grades.market-snapshot`
+  (09:15 daily, and at load). A run that a sleeping Mac misses runs at wake.
+- Use: the market baseline (rookie ADP proxy) for Phase 2 and 3 tests, and the
+  "model minus market" view. Private use only (PG-002).
