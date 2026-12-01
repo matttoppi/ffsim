@@ -4,3 +4,5 @@ numpy
 pandas
 tqdm
 uvicorn
+pyarrow
+scikit-learn
