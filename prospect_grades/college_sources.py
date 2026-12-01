@@ -1,7 +1,7 @@
 """College data downloads (PG-009).
 
 CollegeFootballData (free tier: 1,000 calls a month) gives draft records,
-team identifiers, and recruiting ratings. Each response is cached as JSON and
+team identifiers, recruiting ratings, and team strength (SP+ and SRS). Each response is cached as JSON and
 is never downloaded twice; the terms allow private caching and model
 training, not raw redistribution. ESPN college player box scores
 (sportsdataverse, CC BY 4.0) give player production for every season.
@@ -56,6 +56,10 @@ def requests_for(last_draft_class):
         for category in PLAYER_CATEGORIES:
             requests.append((f"player_season_{season}_{category}.json", "/stats/player/season",
                              {"year": season, "category": category}))
+    for season in range(FIRST_COLLEGE_SEASON, last_draft_class):
+        for rating in ("sp", "srs"):
+            requests.append((f"ratings_{rating}_{season}.json", f"/ratings/{rating}", {"year": season}))
+    requests.append(("teams.json", "/teams", {}))
     for year in range(FIRST_RECRUITING_CLASS, last_draft_class - 2):
         for classification in ("HighSchool", "JUCO"):
             requests.append((f"recruits_{year}_{classification}.json", "/recruiting/players",
