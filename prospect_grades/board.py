@@ -225,12 +225,13 @@ def similar_prospects(prospect, pool, count=SIMILAR_COUNT):
     return pool.iloc[order].assign(distance=distance[order])
 
 
-def similar_rows(neighbours, outcomes):
-    """Attach outcomes (per format) to matched past prospects."""
+def similar_rows(neighbours, outcomes, past_grades=None):
+    """Attach outcomes and as-issued grades (per format) to matched past prospects."""
     rows = []
     for player in neighbours.itertuples(index=False):
         tiers = outcomes.get((player.draft_class, player.overall_pick), {})
         rows.append({
+            "as_issued": (past_grades or {}).get((player.draft_class, player.overall_pick), {}),
             "name": player.player_name,
             "draft_class": int(player.draft_class),
             "board_rank": int(player.espn_pre_draft_ranking),
@@ -253,8 +254,13 @@ def outcome_lookup(labels):
 
 
 def build_board(as_of, draft_year, prospects, past_inputs, labels, headline, post_draft, pick_model,
-                sources, formats, draws=DRAWS, seed=SEED):
-    """One board document. `prospects` already carries production and the board rank."""
+                sources, formats, draws=DRAWS, seed=SEED, scale=None, graded_history=None):
+    """One board document. `prospects` already carries production and the board rank.
+
+    With a grade scale (PG-014), each prospect also gets a grade out of 4 and a
+    tier per league, and similar past prospects show their as-issued grades.
+    """
+    past_grades = past_grade_lookup(graded_history) if graded_history is not None else None
     normals = standard_normals(draws, seed)
     mature_keys = labels[~labels.censored][["draft_class", "overall_pick"]].drop_duplicates()
     pool = past_inputs.merge(mature_keys, on=["draft_class", "overall_pick"])
@@ -266,6 +272,7 @@ def build_board(as_of, draft_year, prospects, past_inputs, labels, headline, pos
         prospect["age"] = draft_age(prospect.get("birth_date"), draft_year)
         distribution = pick_model.distribution(prospect["position"], prospect["board_rank"], normals)
         neighbours = similar_prospects(prospect, pool[pool.position.eq(prospect["position"])])
+        grade = headline.grade(prospect, distribution)
         rows.append({
             "name": prospect["name"],
             "position": prospect["position"],
@@ -278,11 +285,12 @@ def build_board(as_of, draft_year, prospects, past_inputs, labels, headline, pos
             "board_date": prospect["board_date"],
             "college_seasons_used": _plain(prospect.get("college_seasons_used")),
             "projected_pick": distribution.summary(),
-            "grade": headline.grade(prospect, distribution),
+            "grade": grade,
+            "scale": scaled(scale, grade),
             "draft_capital_over_range": post_draft.grade(prospect, distribution),
             "draft_capital_at_pick": {str(p): post_draft.grade(prospect, PickDistribution.fixed(p)) for p in FIXED_PICKS},
             "subgrades": descriptive_subgrades(prospect, past_inputs),
-            "similar": similar_rows(neighbours, outcomes),
+            "similar": similar_rows(neighbours, outcomes, past_grades),
         })
     return {
         "board": {
@@ -293,6 +301,7 @@ def build_board(as_of, draft_year, prospects, past_inputs, labels, headline, pos
             "engines": {"headline": headline.identifier, "post_draft": post_draft.identifier},
             "headline_penalties": getattr(headline, "penalties", None),
             "headline_is_placeholder": bool(headline.placeholder),
+            "grade_scale": scale_summary(scale, graded_history),
             "monte_carlo": {"draws": draws, "seed": seed},
             "pick_range_model": {"parameters": [round(float(v), 4) for v in pick_model.params],
                                  "calibration_classes": f"{pick_model.classes[0]}-{pick_model.classes[-1]}"},
@@ -301,6 +310,35 @@ def build_board(as_of, draft_year, prospects, past_inputs, labels, headline, pos
             "frozen": False,
         },
         "prospects": rows,
+    }
+
+
+def scaled(scale, grade):
+    if scale is None:
+        return None
+    result = {}
+    for format_id, chances in grade.items():
+        value, tier = scale.grade(format_id, chances["starter"], chances["elite"])
+        result[format_id] = {"grade": value, "tier": tier}
+    return result
+
+
+def past_grade_lookup(graded_history):
+    lookup = {}
+    for row in graded_history[["draft_class", "overall_pick", "format_id", "grade", "tier"]].itertuples(index=False):
+        lookup.setdefault((row.draft_class, row.overall_pick), {})[row.format_id] = {"grade": row.grade, "tier": row.tier}
+    return lookup
+
+
+def scale_summary(scale, graded_history):
+    if scale is None:
+        return None
+    from prospect_grades.grade_scale import TIERS, tier_table
+    table = tier_table(graded_history)
+    return {
+        "reference_classes": scale.classes,
+        "tiers": [{"tier": name, "lowest_share": lowest, "lowest_grade": round(4 * lowest, 2)} for name, lowest in TIERS],
+        "hit_rates": table.where(table.notna(), None).to_dict("records"),
     }
 
 

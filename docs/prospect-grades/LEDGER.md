@@ -9,7 +9,9 @@ College production does relate to outcomes on its own.
 Phase 1b (pre-draft model with the projected pick and college production,
 PG-011): complete on 2026-12-01. The pre-draft grade is this model.
 Phase 2 (2027 pre-draft board): built on 2026-12-01 (PG-012, PG-013). Not
-frozen; the board is rebuilt from new ESPN snapshots until the draft.
+frozen; the board is rebuilt from new ESPN snapshots until the draft. A
+grade out of 4, tiers, and as-issued past grades were added on 2026-12-01
+(PG-014).
 
 ## Done
 
@@ -38,6 +40,11 @@ frozen; the board is rebuilt from new ESPN snapshots until the draft.
   and at picks 10/32/64/100, descriptive sub-grades, and similar past
   prospects. Output: `output/prospect_grades/board/board_<date>.html` and
   `.json`; 19 s. `--freeze` writes a read-only copy (PG-013).
+
+- `python -m prospect_grades history`: as-issued PG-011 starter and elite
+  chances for 1,034 drafted QB/RB/WR/TE (classes 2014-2026) in three
+  formats, the tier hit-rate table, and `output/prospect_grades/history/past_classes.html`;
+  278 s. `board` now needs this file and adds the grade and tier.
 
 ## Validation (as of 2026-12-01)
 
@@ -110,8 +117,17 @@ frozen; the board is rebuilt from new ESPN snapshots until the draft.
   times higher in Superflex. QB and TE elite chances are nearly flat across
   ranks (PG-013). The PG-011 QB model is calibrated in sample (rank 1-10:
   0.18 predicted, 0.16 observed in Duck).
+- Tiers (PG-014), classes 2014-2022, Duck format: observed starter rate by
+  tier Elite 0.70 (56 players), Upside 0.41 (80), Draftable 0.15 (196),
+  Avoid 0.06 (222), Undraftable 0.04 (155); mean as-issued chance 0.56,
+  0.37, 0.12, 0.06, 0.02. The order holds in all three formats. Generational
+  has only 2-3 players with four complete seasons, too few to judge. The
+  model is a little low for the Elite tier (0.56 against 0.70).
+- On the 2026-12-01 board most prospects grade Upside or better in non-QB
+  positions, because ESPN lists only its top 50 now and the scale compares
+  them with every drafted player.
 - Tests: `tests/test_prospect_grades.py` (28) and `tests/test_prospect_board.py`
-  (21) pass.
+  (29) pass.
 
 ## Next step
 

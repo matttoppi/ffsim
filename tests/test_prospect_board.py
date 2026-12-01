@@ -11,7 +11,7 @@ from unittest import mock
 import numpy as np
 import pandas as pd
 
-from prospect_grades import board, board_view, grade_engine, market, pick_range
+from prospect_grades import board, board_view, grade_engine, grade_scale, history, history_view, market, pick_range
 from prospect_grades.pick_range import LAST_PICK, PickDistribution, PickRangeModel
 
 
@@ -220,7 +220,7 @@ class RecordingEngine:
         return {"fmt": {"starter": value, "elite": value / 2}}
 
 
-def tiny_board(headline, post_draft):
+def tiny_board(headline, post_draft, **options):
     pool = DescriptiveTest().pool()
     labels = pool[["draft_class", "overall_pick"]].assign(format_id="fmt", censored=False, label_tier="starter")
     prospects = pd.DataFrame([{
@@ -232,7 +232,7 @@ def tiny_board(headline, post_draft):
     pick_model = PickRangeModel().fit(synthetic_pairs())
     return board.build_board(date(2026, 12, 1), 2027, prospects, pool, labels, headline, post_draft, pick_model,
                              {"prospects": {"source": "test", "snapshot_date": "2026-12-01"}},
-                             [{"format_id": "fmt", "league_name": "Test", "teams": 10}], draws=200)
+                             [{"format_id": "fmt", "league_name": "Test", "teams": 10}], draws=200, **options)
 
 
 class BoardContractTest(unittest.TestCase):
@@ -323,6 +323,98 @@ class EngineTest(unittest.TestCase):
         self.assertGreater(top["starter"], later["starter"])
         self.assertTrue(0 <= top["elite"] <= top["starter"] <= 1)
         self.assertFalse(engine.placeholder)
+
+
+def synthetic_history(seed=11, classes=range(2005, 2023)):
+    """Labelled past picks with pre-draft inputs, in the shape of `history.history_frame`."""
+    rng = np.random.default_rng(seed)
+    rows = []
+    for draft_class in classes:
+        for position in ("RB", "WR"):
+            for pick in range(1, 262, 6):
+                rank = float(np.clip(round(pick * np.exp(rng.normal(0, 0.3))), 1, 300))
+                hit = bool(rng.random() < 1 / (1 + np.exp(np.log(pick) - 3)))
+                rows.append({"draft_class": draft_class, "overall_pick": pick, "position": position,
+                             "player_name": f"{position}{draft_class}-{pick}", "format_id": "fmt",
+                             "censored": draft_class > 2018, "label_tier": "starter" if hit else None,
+                             "starter_hit": hit, "elite_hit": hit and rng.random() < 0.4,
+                             "espn_pre_draft_ranking": rank, "age": float(rng.integers(20, 24)),
+                             "college_athlete_id": "1", "rec_yards_share": rng.uniform(0.1, 0.4),
+                             "rec_yards_per_team_pass": rng.uniform(1, 3),
+                             "scrimmage_yards_per_team_play": rng.uniform(0.5, 2)})
+    return pd.DataFrame(rows)
+
+
+class AsIssuedGradeTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.frame = synthetic_history()
+        cls.grades = history.as_issued_grades(cls.frame, log=lambda _: None)
+
+    def test_a_class_is_graded_only_from_classes_known_before_its_draft(self):
+        first = int(self.grades.draft_class.min())
+        self.assertEqual(first, 2005 + 6 + 3)  # six training classes, each four seasons old
+        changed = self.frame.copy()
+        later = changed.draft_class.ge(first - 3)  # outcomes not known at the first graded draft
+        changed.loc[later, "starter_hit"] = ~changed.loc[later, "starter_hit"]
+        regraded = history.as_issued_grades(changed[changed.draft_class.le(first)], log=lambda _: None)
+        before = self.grades[self.grades.draft_class.eq(first)].p_starter.to_numpy()
+        after = regraded[regraded.draft_class.eq(first)].p_starter.to_numpy()
+        np.testing.assert_allclose(before, after)
+
+    def test_chances_are_probabilities_with_elite_below_starter_on_average(self):
+        self.assertTrue(self.grades.p_starter.between(0, 1).all())
+        self.assertLess(self.grades.p_elite.mean(), self.grades.p_starter.mean())
+
+
+class GradeScaleTest(unittest.TestCase):
+    def setUp(self):
+        values = np.linspace(0, 1, 101)
+        self.history = pd.DataFrame({"format_id": "fmt", "draft_class": 2015, "p_starter": values, "p_elite": 0.0})
+        self.scale = grade_scale.GradeScale().fit(self.history)
+
+    def test_grade_is_four_times_the_share_below(self):
+        self.assertEqual(self.scale.grade("fmt", 0.5, 0.0), (2.0, "Avoid"))
+        self.assertEqual(self.scale.grade("fmt", 2.0, 0.0)[0], 4.0)
+        self.assertEqual(self.scale.grade("fmt", -1.0, 0.0), (0.0, "Undraftable"))
+
+    def test_tiers_follow_the_bands(self):
+        names = [grade_scale.tier_for(share) for share in (0.995, 0.95, 0.85, 0.6, 0.3, 0.1)]
+        self.assertEqual(names, [name for name, _ in grade_scale.TIERS])
+
+    def test_classes_before_2014_are_not_in_the_reference(self):
+        early = self.history.assign(draft_class=2010, p_starter=5.0)
+        scale = grade_scale.GradeScale().fit(pd.concat([self.history, early]))
+        self.assertEqual(len(scale.reference["fmt"]), 101)
+
+    def test_tier_table_uses_mature_classes_only(self):
+        graded = pd.DataFrame({
+            "format_id": "fmt", "tier": ["Elite", "Elite", "Elite"], "censored": [False, False, True],
+            "p_starter": [0.8, 0.6, 0.9], "p_elite": [0.3, 0.2, 0.5],
+            "starter_hit": [True, False, True], "elite_hit": [False, False, True],
+        })
+        elite = grade_scale.tier_table(graded).set_index("tier").loc["Elite"]
+        self.assertEqual((elite.players, elite.starter_rate, elite.predicted_starter), (2, 0.5, 0.7))
+
+    def test_board_rows_carry_grade_tier_and_past_grades(self):
+        past = pd.DataFrame({"format_id": "fmt", "draft_class": 2015, "overall_pick": np.arange(1, 101),
+                             "p_starter": np.linspace(0, 0.9, 100), "p_elite": 0.0, "censored": False,
+                             "starter_hit": False, "elite_hit": False})
+        scale = grade_scale.GradeScale().fit(past)
+        graded = grade_scale.grade_history(past, scale)
+        document = tiny_board(RecordingEngine("h"), RecordingEngine("p"), scale=scale, graded_history=graded)
+        row = document["prospects"][0]
+        self.assertEqual(set(row["scale"]["fmt"]), {"grade", "tier"})
+        self.assertIn("hit_rates", document["board"]["grade_scale"])
+
+    def test_past_classes_page_embeds_the_data_safely(self):
+        graded = grade_scale.grade_history(self.history.assign(
+            overall_pick=range(1, 102), player_name="</script>x", position="WR", espn_pre_draft_ranking=None,
+            censored=False, label_tier=None, starter_hit=False, elite_hit=False), self.scale)
+        html = history_view.render(graded, grade_scale.tier_table(graded), [{"format_id": "fmt", "league_name": "L"}],
+                                   date(2026, 12, 1))
+        self.assertNotIn("</script>x", html)
+        self.assertIn("Generational", html)
 
 
 if __name__ == "__main__":

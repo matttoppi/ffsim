@@ -412,3 +412,37 @@ pick and college production. This entry fixes how, before any fit.
   the same date stops, and a board whose headline engine is marked as a
   placeholder cannot be frozen. Record each real freeze and its hash in the
   ledger.
+
+## PG-014 Grade out of 4, tiers, and as-issued past grades (2026-12-01)
+
+The owner asked on 2026-12-01 for a grade like Broadly's (a number out of
+about 4 with named tiers) on top of the percentages, and for past classes to
+compare with.
+
+- As-issued past grades: every drafted QB/RB/WR/TE in classes 2014-2026 gets
+  the PG-011 starter and elite chance from a model fit only on classes whose
+  outcome was known before that draft (PG-007 walk-forward), in every league
+  format. `python -m prospect_grades history` makes them
+  (`derived/as_issued_grades.parquet`, with the hashes of the labels and
+  inputs it used; the board refuses a stale file).
+- Score: `p_starter + p_elite`, so an elite player counts twice.
+- Grade: 4 times the share of past as-issued scores in the same league
+  (classes 2014-2026) that are lower, ties counted half, to one decimal. 4.0
+  is above every past drafted prospect. All positions share one scale per
+  league, so a QB in a 1QB league grades lower than the same QB in Superflex;
+  that is the league's value, not an error.
+- Tiers, by that share: Generational 0.99 or more (about 1 a class),
+  Elite 0.92, Upside 0.80, Draftable 0.55, Avoid 0.25, Undraftable below.
+  About 80 QB/RB/WR/TE are drafted a class, so Upside and above is about the
+  first round of a 10-team rookie draft, and Draftable about rounds 2-4. The
+  names follow Broadly's; the bands are ours.
+- Each tier shows, for classes with four complete seasons (2014-2022), the
+  mean as-issued chance and the observed starter and elite rates. These are
+  the numbers a tier stands for.
+- The reference contains drafted players only. A 2027 prospect who goes
+  undrafted can still grade above the bottom of the scale.
+- The 2027 grade uses a model fit on 2005-2022, and the past grades use
+  models fit on fewer classes. The scale compares them as issued, which is
+  the comparison the owner asked for.
+- Past grades are private like all grades (PG-002): the page and the file are
+  output only and are not committed.

@@ -38,7 +38,8 @@ part of the redraft draft engine.
 2. **2027 pre-draft board.** The PG-011 grade from a dated ESPN big-board
    rank, a projected pick range, draft capital at fixed picks, descriptive
    sub-grades, similar past players, and an HTML view. The board is frozen
-   before the NFL draft (PG-012, PG-013).
+   before the NFL draft (PG-012, PG-013). Each prospect also gets a grade out
+   of 4 and a tier, set against as-issued grades of past classes (PG-014).
 3. **Post-draft update.** Actual picks, the gap to rookie ADP, "available at
    my pick", and grades for past rookie picks in the user's leagues.
 
@@ -52,6 +53,7 @@ python -m prospect_grades snapshot   # download source data into the data root
 python -m prospect_grades labels     # score seasons and build outcome labels
 python -m prospect_grades baseline   # walk-forward draft-capital baseline and report
 python -m prospect_grades market-snapshot   # dated market and ESPN prospect snapshots
+python -m prospect_grades history    # as-issued past grades, grade scale, past-classes page
 python -m prospect_grades board --as-of 2026-12-01 [--supplement extra.csv] [--freeze]
 ```
 
