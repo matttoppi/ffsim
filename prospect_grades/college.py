@@ -35,11 +35,15 @@ def normalized_name(name):
     return re.sub(r"[^a-z]", "", text)
 
 
-def athlete_seasons():
-    """Athlete-season totals and the matching team-season totals from ESPN box scores."""
+def athlete_seasons(box_files=None):
+    """Athlete-season totals and the matching team-season totals from ESPN box scores.
+
+    `box_files` maps season to file; the default is every Phase 1 season.
+    """
+    box_files = box_files or {season: espn_box_file(season) for season in range(FIRST_COLLEGE_SEASON, LAST_COLLEGE_SEASON + 1)}
     frames = []
-    for season in range(FIRST_COLLEGE_SEASON, LAST_COLLEGE_SEASON + 1):
-        source = pq.ParquetFile(espn_box_file(season))
+    for season, path in sorted(box_files.items()):
+        source = pq.ParquetFile(path)
         columns = [c for c in ("game_id", "team_id", "athlete_id", "athlete_name", "completions/passingAttempts", *BOX_STATS)
                    if c in source.schema_arrow.names]
         frame = source.read(columns=columns).to_pandas()
@@ -109,8 +113,14 @@ def link_college_athletes(picks, athletes):
     return picks.assign(college_athlete_id=linked, college_link=methods)
 
 
-def production_features(linked, athletes):
-    """Best-of-used-seasons production per pick (PG-009)."""
+FEATURES = [
+    "rec_yards_share", "rec_td_share", "rec_yards_per_team_pass",
+    "scrimmage_yards_per_team_play", "pass_yards_per_attempt", "rush_yards_per_game",
+]
+
+
+def season_features(athletes):
+    """Production inputs for each athlete-season, summed over teams (PG-009)."""
     seasons = athletes.groupby(["athlete_id", "season"], as_index=False).sum(numeric_only=True)
     seasons["rec_yards_share"] = seasons.rec_yards / seasons.team_rec_yards.where(seasons.team_rec_yards > 0)
     seasons["rec_td_share"] = seasons.rec_tds / seasons.team_rec_tds.where(seasons.team_rec_tds > 0)
@@ -119,10 +129,13 @@ def production_features(linked, athletes):
     seasons["scrimmage_yards_per_team_play"] = (seasons.rush_yards + seasons.rec_yards) / team_plays.where(team_plays > 0)
     seasons["pass_yards_per_attempt"] = (seasons.pass_yards / seasons.pass_attempts).where(seasons.pass_attempts >= MIN_QB_ATTEMPTS)
     seasons["rush_yards_per_game"] = seasons.rush_yards / seasons.games.where(seasons.games > 0)
-    features = [
-        "rec_yards_share", "rec_td_share", "rec_yards_per_team_pass",
-        "scrimmage_yards_per_team_play", "pass_yards_per_attempt", "rush_yards_per_game",
-    ]
+    return seasons
+
+
+def production_features(linked, athletes):
+    """Best-of-used-seasons production per pick (PG-009)."""
+    seasons = season_features(athletes)
+    features = FEATURES
     keyed = linked[["draft_class", "overall_pick", "college_athlete_id"]].dropna(subset=["college_athlete_id"])
     used = keyed.merge(seasons, left_on="college_athlete_id", right_on="athlete_id")
     used = used[used.season.between(used.draft_class - USED_SEASONS, used.draft_class - 1)]

@@ -1,6 +1,7 @@
 import gzip
 import json
 import os
+import stat
 import tempfile
 import unittest
 from datetime import date
@@ -10,7 +11,7 @@ from unittest import mock
 import numpy as np
 import pandas as pd
 
-from prospect_grades import market, pick_range
+from prospect_grades import board, board_view, grade_engine, market, pick_range
 from prospect_grades.pick_range import LAST_PICK, PickDistribution, PickRangeModel
 
 
@@ -102,6 +103,200 @@ class PickRangeTest(unittest.TestCase):
     def test_fixed_pick_distribution(self):
         summary = PickDistribution.fixed(32).summary()
         self.assertEqual((summary["pick_median"], summary["p_undrafted"], summary["p_round_1"]), (32, 0.0, 1.0))
+
+
+class ProspectInputTest(unittest.TestCase):
+    def test_draft_age_uses_first_of_september(self):
+        self.assertEqual(board.draft_age("2005-08-31", 2027), 22)
+        self.assertEqual(board.draft_age("2005-09-02", 2027), 21)
+        self.assertIsNone(board.draft_age(None, 2027))
+
+    def test_supplement_fills_fields_and_adds_ranked_prospects(self):
+        prospects = pd.DataFrame([{"name": "Jeremiah Smith", "position": "WR", "board_rank": 1.0,
+                                   "board_source": "ESPN draft rankings", "board_date": "2026-12-01"}])
+        supplement = pd.DataFrame([
+            {"name": "Jeremiah Smith Jr.", "position": "WR", "birth_date": "2005-11-29"},
+            {"name": "New Back", "position": "RB", "overall_rank": 60, "source": "consensus", "source_date": "2027-01-10"},
+        ])
+        result = board.apply_supplement(prospects, supplement).set_index("name")
+        self.assertEqual(result.loc["Jeremiah Smith", "birth_date"], "2005-11-29")
+        self.assertEqual((result.loc["New Back", "board_rank"], result.loc["New Back", "board_source"]), (60.0, "consensus"))
+
+    def test_unmatched_supplement_row_needs_a_rank_and_a_source(self):
+        prospects = pd.DataFrame([{"name": "A", "position": "WR", "board_rank": 1.0}])
+        with self.assertRaises(ValueError):
+            board.apply_supplement(prospects, pd.DataFrame([{"name": "B", "position": "RB", "overall_rank": 3}]))
+
+    def test_production_is_the_best_of_the_two_seasons_before_the_draft(self):
+        with tempfile.TemporaryDirectory() as directory:
+            files = {}
+            for season, yards in ((2025, 300.0), (2026, 900.0)):
+                frame = pd.DataFrame([
+                    {"game_id": 1, "team_id": "7", "athlete_id": "11", "athlete_name": "Receiver",
+                     "completions/passingAttempts": None, "passingYards": None, "rushingAttempts": 0,
+                     "rushingYards": 0, "receptions": 5, "receivingYards": yards, "receivingTouchdowns": 1},
+                    {"game_id": 1, "team_id": "7", "athlete_id": "12", "athlete_name": "Passer",
+                     "completions/passingAttempts": "20/30", "passingYards": 1800.0, "rushingAttempts": 30,
+                     "rushingYards": 100, "receptions": 0, "receivingYards": 1800.0 - yards, "receivingTouchdowns": 2},
+                ])
+                files[season] = Path(directory) / f"box_{season}.parquet"
+                frame.to_parquet(files[season])
+            prospects = pd.DataFrame([{"name": "Receiver", "position": "WR", "college_athlete_id": "11"},
+                                      {"name": "Unknown", "position": "WR", "college_athlete_id": "99"}])
+            result = board.prospect_production(prospects, files, 2027).set_index("name")
+        self.assertAlmostEqual(result.loc["Receiver", "rec_yards_share"], 0.5)
+        self.assertEqual(result.loc["Receiver", "college_seasons_used"], 2)
+        self.assertIsNone(result.loc["Unknown", "college_athlete_id"])
+
+
+class DescriptiveTest(unittest.TestCase):
+    def test_percentile_direction_and_ties(self):
+        self.assertEqual(board.percentile(3, [1, 2, 3, 4], True), 62)
+        self.assertEqual(board.percentile(3, [1, 2, 3, 4], False), 38)
+        self.assertIsNone(board.percentile(None, [1, 2], True))
+
+    def pool(self, n=60, seed=3):
+        rng = np.random.default_rng(seed)
+        return pd.DataFrame({
+            "draft_class": rng.integers(2005, 2022, n), "overall_pick": np.arange(1, n + 1),
+            "player_name": [f"P{i}" for i in range(n)], "position": "WR",
+            "espn_pre_draft_ranking": rng.integers(1, 200, n).astype(float),
+            "age": rng.integers(20, 24, n).astype(float), "height_in": rng.normal(73, 2, n),
+            "weight_lb": rng.normal(200, 10, n), "rec_yards_share": rng.uniform(0.1, 0.4, n),
+            "rec_yards_per_team_pass": rng.uniform(1, 3, n), "forty": rng.normal(4.5, 0.1, n),
+        })
+
+    def test_similar_prospects_ignore_outcomes(self):
+        pool = self.pool()
+        prospect = {"position": "WR", "espn_pre_draft_ranking": 20.0, "age": None, "height_in": 74.0,
+                    "weight_lb": 205.0, "rec_yards_share": 0.3, "rec_yards_per_team_pass": 2.5}
+        first = board.similar_prospects(prospect, pool.assign(label_tier="elite"))
+        shuffled = pool.assign(label_tier=np.random.default_rng(9).permutation(["elite", "none"] * 30))
+        second = board.similar_prospects(prospect, shuffled)
+        self.assertEqual(first.player_name.tolist(), second.player_name.tolist())
+
+    def test_rank_dominates_with_no_other_inputs(self):
+        pool = self.pool()
+        prospect = {"position": "WR", "espn_pre_draft_ranking": 20.0}
+        nearest = board.similar_prospects(prospect, pool, count=1)
+        best = pool.iloc[(np.log(pool.espn_pre_draft_ranking) - np.log(20)).abs().argsort()].iloc[0]
+        self.assertEqual(nearest.player_name.iloc[0], best.player_name)
+
+
+class RecordingEngine:
+    """Fake engine that records what the board passes to it."""
+
+    def __init__(self, identifier, placeholder=False):
+        self.identifier, self.placeholder, self.calls = identifier, placeholder, []
+
+    def grade(self, prospect, picks):
+        self.calls.append((dict(prospect), picks))
+        value = 1 / (1 + float(np.mean(picks.picks)))
+        return {"fmt": {"starter": value, "elite": value / 2}}
+
+
+def tiny_board(headline, post_draft):
+    pool = DescriptiveTest().pool()
+    labels = pool[["draft_class", "overall_pick"]].assign(format_id="fmt", censored=False, label_tier="starter")
+    prospects = pd.DataFrame([{
+        "name": "Test Receiver", "position": "WR", "college": "State", "board_rank": 12.0,
+        "board_source": "ESPN draft rankings", "board_date": "2026-12-01", "birth_date": "2005-01-01",
+        "college_athlete_id": "11", "rec_yards_share": 0.31, "rec_yards_per_team_pass": 2.4,
+        "height_in": 74.0, "weight_lb": 200.0,
+    }])
+    pick_model = PickRangeModel().fit(synthetic_pairs())
+    return board.build_board(date(2026, 12, 1), 2027, prospects, pool, labels, headline, post_draft, pick_model,
+                             {"prospects": {"source": "test", "snapshot_date": "2026-12-01"}},
+                             [{"format_id": "fmt", "league_name": "Test", "teams": 10}], draws=200)
+
+
+class BoardContractTest(unittest.TestCase):
+    def test_engine_receives_rank_source_date_age_production_and_the_pick_distribution(self):
+        headline, post_draft = RecordingEngine("headline"), RecordingEngine("post")
+        document = tiny_board(headline, post_draft)
+        prospect, picks = headline.calls[0]
+        self.assertEqual(prospect["espn_pre_draft_ranking"], 12.0)
+        self.assertEqual((prospect["board_source"], prospect["board_date"], prospect["age"]),
+                         ("ESPN draft rankings", "2026-12-01", 22))
+        self.assertEqual(prospect["rec_yards_share"], 0.31)
+        self.assertEqual(len(picks.picks), 200)
+        fixed = [p for _, p in post_draft.calls if len(p.picks) == 1]
+        self.assertEqual(sorted(int(p.picks[0]) for p in fixed), sorted(board.FIXED_PICKS))
+        row = document["prospects"][0]
+        self.assertEqual(set(row["draft_capital_at_pick"]), {str(p) for p in board.FIXED_PICKS})
+        self.assertEqual(len(row["similar"]), board.SIMILAR_COUNT)
+        self.assertEqual(row["similar"][0]["outcome"], {"fmt": "starter"})
+        self.assertIn("percentile", row["subgrades"]["production"][0])
+
+    def test_view_embeds_the_board_safely(self):
+        document = tiny_board(RecordingEngine("h"), RecordingEngine("p"))
+        document["prospects"][0]["name"] = "</script><b>x"
+        html = board_view.render(document)
+        self.assertNotIn("</script><b>", html)
+        self.assertIn("__FROZEN_LABEL__", html)
+
+
+class FreezeTest(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory()
+        self.addCleanup(self.directory.cleanup)
+        patcher = mock.patch.dict(os.environ, {"PROSPECT_GRADES_BOARD_DIR": self.directory.name})
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        self.document = tiny_board(RecordingEngine("h"), RecordingEngine("p"))
+
+    def tearDown(self):
+        for path in Path(self.directory.name).rglob("*"):
+            path.chmod(stat.S_IRWXU)
+
+    def test_freeze_writes_read_only_files_and_refuses_a_second_freeze(self):
+        html = board_view.render(self.document)
+        target, digest = board.freeze(self.document, html, date(2027, 4, 20))
+        frozen = json.loads((target / "board.json").read_text())
+        self.assertTrue(frozen["board"]["frozen"])
+        self.assertEqual(json.loads((target / "freeze.json").read_text())["board.json"], digest)
+        self.assertIn("Frozen 2027-04-20", (target / "board.html").read_text())
+        self.assertFalse(os.access(target / "board.json", os.W_OK))
+        with self.assertRaises(SystemExit):
+            board.freeze(self.document, html, date(2027, 4, 20))
+
+    def test_freeze_refuses_a_placeholder_engine(self):
+        self.document["board"]["headline_is_placeholder"] = True
+        with self.assertRaises(SystemExit):
+            board.freeze(self.document, "", date(2027, 4, 21))
+
+
+class EngineTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        rng = np.random.default_rng(5)
+        rows = []
+        for draft_class in range(2005, 2015):
+            for pick in range(1, 262, 4):
+                rank = float(np.clip(round(pick * np.exp(rng.normal(0, 0.3))), 1, 300))
+                hit = rng.random() < 1 / (1 + np.exp(np.log(pick) - 3))
+                rows.append({"draft_class": draft_class, "overall_pick": pick, "position": "WR", "format_id": "fmt",
+                             "starter_hit": hit, "elite_hit": hit and rng.random() < 0.4,
+                             "espn_pre_draft_ranking": rank, "age": float(rng.integers(20, 24)),
+                             "college_athlete_id": "1", "rec_yards_share": rng.uniform(0.1, 0.4),
+                             "rec_yards_per_team_pass": rng.uniform(1, 3)})
+        cls.train = pd.DataFrame(rows)
+
+    def test_draft_capital_grade_falls_with_the_pick(self):
+        engine = grade_engine.DraftCapitalModel().fit(self.train)
+        early = engine.grade({"position": "WR"}, PickDistribution.fixed(5))["fmt"]["starter"]
+        late = engine.grade({"position": "WR"}, PickDistribution.fixed(200))["fmt"]["starter"]
+        self.assertGreater(early, late)
+
+    def test_predraft_grade_reads_the_rank_and_ignores_the_slot(self):
+        engine = grade_engine.PreDraftModel().fit(self.train)
+        prospect = {"position": "WR", "espn_pre_draft_ranking": 10.0, "age": None, "college_athlete_id": "1",
+                    "rec_yards_share": 0.3, "rec_yards_per_team_pass": 2.0}
+        top = engine.grade(prospect, PickDistribution.fixed(250))["fmt"]
+        later = engine.grade(dict(prospect, espn_pre_draft_ranking=150.0), PickDistribution.fixed(5))["fmt"]
+        self.assertGreater(top["starter"], later["starter"])
+        self.assertTrue(0 <= top["elite"] <= top["starter"] <= 1)
+        self.assertFalse(engine.placeholder)
 
 
 if __name__ == "__main__":

@@ -1,6 +1,7 @@
 import argparse
 import json
 from datetime import date
+from pathlib import Path
 
 import pandas as pd
 
@@ -8,7 +9,7 @@ from ffsim.paths import PROJECT_ROOT
 
 import numpy as np
 
-from prospect_grades import baseline, college, college_sources, market, model, sources
+from prospect_grades import baseline, board, board_view, college, college_sources, grade_engine, market, model, pick_range, sources
 from prospect_grades.formats import load_formats
 from prospect_grades.labels import build_labels, drafted_sample
 from prospect_grades.paths import OUTPUT_DIR, derived_dir, raw_dir
@@ -22,9 +23,14 @@ GATE_POSITIONS = ("RB", "WR")
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m prospect_grades")
-    parser.add_argument("command", choices=("snapshot", "labels", "baseline", "market-snapshot", "college", "gate", "predraft"))
+    parser.add_argument("command", choices=("snapshot", "labels", "baseline", "market-snapshot", "college", "gate", "predraft", "board"))
     parser.add_argument("--as-of", type=date.fromisoformat, default=date.today())
+    parser.add_argument("--supplement", type=Path, help="board: CSV with extra prospect fields or ranked prospects")
+    parser.add_argument("--freeze", action="store_true", help="board: also write a frozen copy that is never overwritten")
     args = parser.parse_args(argv)
+    if args.command == "board":
+        run_board(args.as_of, args.supplement, args.freeze)
+        return
     {
         "snapshot": run_snapshot,
         "labels": run_labels,
@@ -207,6 +213,45 @@ def _bootstrap_differences(tested, model_column="p_model", baseline_column="p_ca
         differences.append(baseline.brier(sample[model_column], sample.starter_hit)
                            - baseline.brier(sample[baseline_column], sample.starter_hit))
     return np.array(differences)
+
+
+def run_board(as_of, supplement_path=None, freeze=False):
+    """Build the pre-draft board from saved files (PG-012, PG-013); optionally freeze it."""
+    labels = pd.read_parquet(derived_dir() / "labels.parquet")
+    inputs = pd.read_parquet(derived_dir() / "inputs.parquet")
+    draft_year = market.next_draft_year(as_of)
+    snapshot_path, snapshot_date = board.latest_espn_snapshot(as_of, draft_year)
+    prospects = board.espn_prospects(snapshot_path, snapshot_date)
+    sources_record = {"prospects": {"file": str(snapshot_path), "sha256": board.file_digest(snapshot_path),
+                                    "snapshot_date": snapshot_date.isoformat(), "source": "ESPN draft rankings"}}
+    if supplement_path:
+        prospects = board.apply_supplement(prospects, pd.read_csv(supplement_path))
+        sources_record["supplement"] = {"file": str(supplement_path), "sha256": board.file_digest(supplement_path)}
+    box_files = {}
+    for season in (draft_year - 2, draft_year - 1):
+        box_files[season] = (college_sources.espn_box_file(season) if season <= college_sources.LAST_COLLEGE_SEASON
+                             else board.current_box_file(season, as_of))
+    sources_record["college_box_scores"] = {str(s): {"file": str(p), "sha256": board.file_digest(p)} for s, p in box_files.items()}
+    for name in ("labels.parquet", "inputs.parquet"):
+        sources_record[name] = {"sha256": board.file_digest(derived_dir() / name)}
+    prospects = board.prospect_production(prospects, box_files, draft_year)
+
+    train = grade_engine.training_frame(labels, inputs)
+    headline = grade_engine.PreDraftModel().fit(train)
+    post_draft = grade_engine.DraftCapitalModel().fit(train)
+    pick_model = pick_range.PickRangeModel().fit(pick_range.calibration_pairs(inputs))
+    formats = [{"format_id": f.format_id, "league_name": f.league_name, "teams": f.teams} for f in load_formats()]
+    document = board.build_board(as_of, draft_year, prospects, inputs, labels, headline, post_draft, pick_model,
+                                 sources_record, formats)
+    html = board_view.render(document)
+    target = OUTPUT_DIR / "board"
+    target.mkdir(parents=True, exist_ok=True)
+    (target / f"board_{as_of.isoformat()}.json").write_text(json.dumps(document, indent=2))
+    (target / f"board_{as_of.isoformat()}.html").write_text(html.replace("__FROZEN_LABEL__", "Working copy, not frozen"))
+    print(f"board: {len(document['prospects'])} prospects -> {target / f'board_{as_of.isoformat()}.html'}")
+    if freeze:
+        frozen_dir, digest = board.freeze(document, html, as_of)
+        print(f"frozen: {frozen_dir} (board.json sha256 {digest})")
 
 
 def markdown_table(frame):
