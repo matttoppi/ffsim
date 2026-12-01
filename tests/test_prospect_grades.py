@@ -1,0 +1,187 @@
+import unittest
+from datetime import date
+from unittest import mock
+
+import numpy as np
+import pandas as pd
+
+from prospect_grades import baseline, season_scoring
+from prospect_grades.formats import LeagueFormat, load_formats
+from prospect_grades.labels import build_labels, class_mature, drafted_sample, season_complete
+from prospect_grades.season_scoring import check_scoring_supported, score_seasons
+from prospect_grades.sources import EVENT_STATS, reduce_scoring_events
+from prospect_grades.tiers import assign_season_tiers, starters_by_position
+
+
+def league(roster, teams=2, scoring=None, format_id="test"):
+    return LeagueFormat(format_id, format_id, teams, tuple(roster), scoring or {"rec": 1.0})
+
+
+def season_row(gsis_id, position, games=10, **stats):
+    row = {"gsis_id": gsis_id, "player_name": gsis_id, "season": 2020, "position": position, "games": games}
+    row.update({stat: 0.0 for stat in [*season_scoring.SEASON_COLUMNS, *EVENT_STATS]})
+    row.update(stats)
+    return row
+
+
+class StartingSlotTest(unittest.TestCase):
+    def test_dedicated_slots_fill_before_flex_and_flex_takes_best_remaining(self):
+        fmt = league(["QB", "RB", "WR", "TE", "FLEX", "BN"])
+        starters = starters_by_position(
+            {"QB": [20, 18, 15], "RB": [15, 14, 13, 5], "WR": [16, 12, 11], "TE": [9, 8]}, fmt
+        )
+        self.assertEqual(starters, {"QB": 2, "RB": 3, "WR": 3, "TE": 2})
+
+    def test_superflex_doubles_starting_quarterbacks(self):
+        ppg = {"QB": [25, 24, 23, 22, 21], "RB": [10, 9, 8], "WR": [10, 9, 8], "TE": [5, 4]}
+        one_qb = starters_by_position(ppg, league(["QB", "RB", "WR", "TE"]))
+        superflex = starters_by_position(ppg, league(["QB", "RB", "WR", "TE", "SUPER_FLEX"]))
+        self.assertEqual(one_qb["QB"], 2)
+        self.assertEqual(superflex["QB"], 4)
+
+    def test_unknown_roster_slot_stops_the_build(self):
+        with self.assertRaises(ValueError):
+            league(["QB", "MYSTERY"]).slot_counts()
+
+
+class SeasonScoringTest(unittest.TestCase):
+    def test_tight_end_premium_applies_only_to_tight_ends(self):
+        rows = pd.DataFrame([
+            season_row("te", "TE", receptions=10, receiving_yards=100),
+            season_row("wr", "WR", receptions=10, receiving_yards=100),
+        ])
+        scored = score_seasons(rows, league(["TE"], scoring={"rec": 1.0, "rec_yd": 0.1, "bonus_rec_te": 0.5}))
+        self.assertEqual(scored.set_index("gsis_id").points.to_dict(), {"te": 25.0, "wr": 20.0})
+
+    def test_long_touchdown_bonus_uses_play_by_play_counts(self):
+        rows = pd.DataFrame([season_row("rb", "RB", rushing_tds=2, rushing_tds_40_plus=1)])
+        scored = score_seasons(rows, league(["RB"], scoring={"rush_td": 6.0, "rush_td_40p": 2.0}))
+        self.assertEqual(scored.points.iloc[0], 14.0)
+
+    def test_scoring_key_without_a_source_stops_the_build(self):
+        keys = {**season_scoring.DIRECT_KEYS, "rush_fd": "rushing_first_downs"}
+        with mock.patch.object(season_scoring, "DIRECT_KEYS", keys):
+            with self.assertRaises(ValueError):
+                check_scoring_supported("test", {"rush_fd": 0.5})
+
+    def test_committed_league_formats_are_supported(self):
+        for league_format in load_formats():
+            check_scoring_supported(league_format.format_id, league_format.scoring_settings)
+            self.assertTrue(league_format.slot_counts())
+
+    def test_play_by_play_reduces_to_regular_season_counts(self):
+        plays = pd.DataFrame({
+            "season_type": ["REG", "REG", "POST", "REG"],
+            "pass_touchdown": [1, 0, 1, 0],
+            "rush_touchdown": [0, 1, 0, 0],
+            "yards_gained": [55, 42, 60, 0],
+            "td_player_id": ["wr", "rb", "wr", None],
+            "passer_player_id": ["qb", None, "qb", "qb"],
+            "interception": [0, 0, 0, 1],
+            "return_touchdown": [0, 0, 0, 1],
+        })
+        events = reduce_scoring_events(plays).set_index("player_id")
+        self.assertEqual(events.loc["wr", "receiving_tds_50_plus"], 1)
+        self.assertEqual(events.loc["rb", "rushing_tds_40_plus"], 1)
+        self.assertEqual(events.loc["qb", "passing_tds_40_plus"], 1)
+        self.assertEqual(events.loc["qb", "pick_sixes_thrown"], 1)
+
+
+class SeasonTierTest(unittest.TestCase):
+    def test_short_seasons_have_no_tier_and_ranks_set_tiers(self):
+        fmt = league(["RB"], teams=2)
+        scored = pd.DataFrame([
+            {"gsis_id": name, "season": 2020, "position": "RB", "games": games, "points": ppg * games, "ppg": ppg, "format_id": "test"}
+            for name, ppg, games in [("a", 20, 10), ("b", 15, 10), ("c", 12, 10), ("d", 30, 7)]
+        ])
+        tiers = assign_season_tiers(scored, fmt).set_index("gsis_id")
+        self.assertEqual(tiers.tier.to_dict(), {"a": "elite", "b": "starter", "c": "contributor", "d": "none"})
+        self.assertEqual(tiers.loc["a", "value"], 5.0)
+
+
+class LabelTest(unittest.TestCase):
+    def tiered(self, seasons):
+        return pd.DataFrame([
+            {"gsis_id": "p1", "season": season, "tier": tier, "value": value, "ppg": 10.0, "games": 10, "format_id": "f"}
+            for season, tier, value in seasons
+        ])
+
+    def sample(self, draft_class=2015):
+        return pd.DataFrame([{
+            "draft_class": draft_class, "round": 1, "overall_pick": 10, "team": "X", "position": "WR",
+            "player_name": "p1", "college": "C", "age": 21.0, "gsis_id": "p1", "pfr_player_id": "P1",
+            "cfb_player_id": None, "games": 50, "identity": "resolved",
+        }])
+
+    def test_label_is_the_second_best_season_and_missing_seasons_count_as_zero(self):
+        labels = build_labels(self.sample(), self.tiered([(2015, "elite", 6.0), (2017, "starter", 2.0)]), date(2026, 12, 1))
+        row = labels.iloc[0]
+        self.assertEqual(row.label_tier, "starter")
+        self.assertEqual((row.starter_hit, row.elite_hit), (1, 0))
+        self.assertEqual(row.value, 4.0)
+        self.assertEqual(row.tier_y2, "none")
+
+    def test_one_elite_season_alone_is_not_a_starter_hit(self):
+        labels = build_labels(self.sample(), self.tiered([(2016, "elite", 8.0)]), date(2026, 12, 1))
+        self.assertEqual(labels.iloc[0].starter_hit, 0)
+
+    def test_maturity_follows_the_fourth_season(self):
+        as_of = date(2026, 12, 1)
+        self.assertFalse(season_complete(2026, as_of))
+        self.assertTrue(season_complete(2025, as_of))
+        self.assertTrue(class_mature(2022, as_of))
+        self.assertFalse(class_mature(2023, as_of))
+        self.assertTrue(class_mature(2023, date(2027, 2, 15)))
+
+
+class IdentityTest(unittest.TestCase):
+    def test_missing_identifier_is_recovered_or_classified(self):
+        picks = pd.DataFrame([
+            {"season": 2006, "round": 1, "pick": 5, "team": "A", "gsis_id": None, "pfr_player_id": "R1",
+             "cfb_player_id": None, "pfr_player_name": "Recovered", "position": "WR", "college": "C", "age": 22, "games": 40},
+            {"season": 2006, "round": 7, "pick": 250, "team": "B", "gsis_id": None, "pfr_player_id": "Z1",
+             "cfb_player_id": None, "pfr_player_name": "Never played", "position": "RB", "college": "C", "age": 22, "games": None},
+            {"season": 2006, "round": 6, "pick": 200, "team": "B", "gsis_id": None, "pfr_player_id": "U1",
+             "cfb_player_id": None, "pfr_player_name": "Unmatched", "position": "TE", "college": "C", "age": 22, "games": 3},
+            {"season": 2006, "round": 1, "pick": 1, "team": "A", "gsis_id": "G", "pfr_player_id": "K1",
+             "cfb_player_id": None, "pfr_player_name": "Kicker", "position": "K", "college": "C", "age": 22, "games": 90},
+        ])
+        players = pd.DataFrame({"pfr_id": ["R1"], "gsis_id": ["00-R1"]})
+        sample = drafted_sample(picks, players).set_index("player_name")
+        self.assertEqual(sample.loc["Recovered", "gsis_id"], "00-R1")
+        self.assertEqual(sample.identity.to_dict(), {"Recovered": "resolved", "Never played": "no_nfl_games", "Unmatched": "unresolved"})
+
+
+class WalkForwardTest(unittest.TestCase):
+    def labels(self):
+        rng = np.random.default_rng(1)
+        rows = []
+        for draft_class in range(2005, 2024):
+            for pick in range(1, 41):
+                rows.append({
+                    "format_id": "f", "position": "WR", "draft_class": draft_class, "overall_pick": pick,
+                    "starter_hit": int(rng.random() < 0.8 / pick ** 0.5), "censored": draft_class > 2022,
+                })
+        return pd.DataFrame(rows)
+
+    def test_training_classes_end_four_classes_before_the_target(self):
+        self.assertEqual(baseline.training_classes(2014, set(range(2005, 2023))), list(range(2005, 2011)))
+
+    def test_predictions_do_not_use_later_outcomes(self):
+        labels = self.labels()
+        before = baseline.walk_forward(labels, "starter_hit")
+        changed = labels.copy()
+        changed.loc[changed.draft_class >= 2011, "starter_hit"] = 1 - changed.starter_hit
+        after = baseline.walk_forward(changed, "starter_hit")
+        first = before.draft_class.eq(2014)
+        np.testing.assert_allclose(before[first].p_capital, after[after.draft_class.eq(2014)].p_capital)
+        self.assertEqual(before.draft_class.min(), 2014)
+
+    def test_capital_model_ranks_earlier_picks_higher(self):
+        predicted = baseline.walk_forward(self.labels(), "starter_hit")
+        one_class = predicted[predicted.draft_class.eq(2020)].sort_values("overall_pick")
+        self.assertTrue(one_class.p_capital.is_monotonic_decreasing)
+
+
+if __name__ == "__main__":
+    unittest.main()
