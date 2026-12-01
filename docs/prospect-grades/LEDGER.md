@@ -3,7 +3,9 @@
 ## Current phase
 
 Phase 0 (data and draft-capital baseline): complete on 2026-12-01.
-Phase 1 (college model): not started.
+Phase 1 (college model): complete on 2026-12-01. The gate failed; the
+headline grade is the draft-capital model (PG-010).
+Phase 2 (2027 pre-draft board): not started.
 
 ## Done
 
@@ -18,6 +20,11 @@ Phase 1 (college model): not started.
   hit rates by pick range, and a report in `output/prospect_grades/`.
 - `python -m prospect_grades market-snapshot`: daily dated market snapshots
   (PG-008); first snapshot 2026-12-01.
+- `python -m prospect_grades college`: CollegeFootballData draft records and
+  recruiting (158 calls, cached), ESPN college box scores 2004-2025, and the
+  PG-009 inputs for every pick.
+- `python -m prospect_grades gate`: the one-time Phase 1 gate. Record:
+  `output/prospect_grades/phase1_gate.json`.
 
 ## Validation (as of 2026-12-01)
 
@@ -48,20 +55,33 @@ Phase 1 (college model): not started.
   every position, format, and label except Triton QB elite (Brier skill
   -0.001). On the gate comparison (Duck, RB+WR, `starter_hit`), it wins in
   100% of class resamples (Brier skill 0.26 for RB and WR).
-- Tests: `tests/test_prospect_grades.py` (16) and the full suite (84) pass.
+- College link: 1,350 picks by college identifier, 335 by name and team, 71
+  not found; 84-100% of each class. College coverage is the same for hits and
+  misses within pick bands. ESPN and CollegeFootballData receiving yards agree
+  on 98% of 2012-2019 seasons.
+- Phase 1 gate (scored once, 2026-12-01; Duck, RB+WR, `starter_hit`, test
+  classes 2014-2022, 482 players): Brier 0.1228 for the college model and
+  0.1205 for draft capital alone. The model wins in 11.9% of class resamples;
+  80% interval of the Brier difference (model minus capital) -0.0002 to
+  +0.0048. RB ties (0.1263 against 0.1264); WR is worse (0.1205 against
+  0.1167). Synthetic power at an effect of 0.6 per SD was 55%, so the result
+  says "not shown", and the point estimate is worse than the no-effect mean.
+- Tests: `tests/test_prospect_grades.py` (26) pass.
 
 ## Next step
 
-Phase 1: college features. Ingest CollegeFootballData season statistics
-(2004+) and recruiting ratings, join them to the drafted sample through
-`cfb_player_id` and names, and fit one regularized model per position with
-draft capital as an input. Evaluate against PG-007.
+Phase 2: the 2027 pre-draft board. Grade each 2027 prospect with the
+draft-capital model over a projected pick range (Monte Carlo over the slot),
+show college, size, and athletic results as percentiles against past
+prospects at the position, list similar past prospects, and freeze the board
+before the NFL draft. Check whether CollegeFootballData `preDraftRanking`
+values are frozen before each draft before using them for the pick range.
 
 ## Open items
 
 - Market snapshots run daily since 2026-12-01 (PG-008), from an installed
   copy of `prospect_grades/market.py`. Copy the module again after a change.
-- Phase 1 needs a CollegeFootballData API key (free tier is enough).
+- The CollegeFootballData key is in the ignored `.env` (`CFBD_API_KEY`).
 - `docs/draft-intelligence/VALUE_MODEL_BOUNDARIES.md` exists only on
   `feat/draft-intelligence`. Add a prospect-grade row there when the branches
   meet.

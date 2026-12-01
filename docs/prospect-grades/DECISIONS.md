@@ -235,3 +235,18 @@ table only. No college model has been fit to real outcomes.
   shown with nine test classes", not "no college value". The label, the
   metric, the 90% bar, and the test classes do not change. The gate report
   includes the paired Brier difference with its 80% class-bootstrap interval.
+
+## PG-010 Phase 1 result: the headline grade is draft capital
+
+- The Phase 1 gate failed on 2026-12-01 (record in the ledger and in
+  `output/prospect_grades/phase1_gate.json`). Under the PG-009 result rule,
+  the headline grade is the draft-capital model: a per-position, per-format
+  logistic regression on a cubic spline of log(pick), refit each year on the
+  mature classes.
+- College production, age, size, and athletic results are shown only as
+  descriptive percentiles against past prospects at the same position, with
+  no claim of predictive value.
+- The gate may be run again only with a new specification and a test class
+  that was not mature on 2026-12-01 (the 2023 class matures on 15 February
+  2027), or with more data for the same specification. The gate code refuses
+  to overwrite the record.
