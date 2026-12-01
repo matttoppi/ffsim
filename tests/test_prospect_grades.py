@@ -330,7 +330,7 @@ class ProjectedRankTest(unittest.TestCase):
             for pick in range(1, 61):
                 rows.append({
                     "draft_class": draft_class, "overall_pick": pick, "position": "WR", "format_id": "f", "censored": False,
-                    "espn_pre_draft_ranking": pick + rng.integers(-10, 30) if pick < 50 else None,
+                    "espn_pre_draft_ranking": pick + rng.integers(-10, 30) if pick < 50 else (150 if pick % 2 else None),
                     "age": 21.0, "rec_yards_share": rng.normal(0.2, 0.08), "rec_yards_per_team_pass": rng.normal(2, 0.5),
                     "college_athlete_id": "x", "hit": int(rng.random() < 1 / pick ** 0.5),
                 })

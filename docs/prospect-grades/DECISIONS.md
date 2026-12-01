@@ -275,7 +275,9 @@ pick and college production. This entry fixes how, before any fit.
 ### Models
 
 - Projected-pick comparator: L2 logistic regression on a cubic spline of
-  `log(min(rank, 100))` (4 knots at training quantiles) plus the indicator.
+  `log(min(rank, 100))` (4 knots at training quantiles of the players inside
+  the top 100; added after the first run stopped on duplicate knots, before
+  any result) plus the indicator.
   `C` from {0.03, 0.1, 0.3, 1, 3} by leave-one-class-out Brier on the
   training classes.
 - Pre-draft model: the PG-009 nested form with the projected-pick comparator

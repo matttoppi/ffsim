@@ -51,9 +51,11 @@ class CapitalModel:
         self.capital_inputs = capital_inputs
 
     def fit(self, train, label):
-        values, _ = self.capital_inputs(train)
+        values, flag = self.capital_inputs(train)
         log_values = np.log(values)
-        knots = np.quantile(log_values, [0.0, 1 / 3, 2 / 3, 1.0]).reshape(-1, 1)
+        # Knots come from players inside the capped range, so the cap value is not repeated.
+        inside = log_values if flag is None else log_values[flag.ravel() == 0]
+        knots = np.quantile(inside, [0.0, 1 / 3, 2 / 3, 1.0]).reshape(-1, 1)
         self.spline = SplineTransformer(knots=knots, degree=3, extrapolation="linear").fit(log_values)
         self.base_rate = train[label].mean()
         self.model = None
