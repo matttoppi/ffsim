@@ -196,3 +196,42 @@ Only these inputs enter the model. Nothing else from the label table does.
 - Fail: the headline grade is the capital-only model. College blocks are shown
   only as descriptive percentiles against past prospects, without a claim of
   predictive value.
+
+### PG-009 amendment (2026-12-01, before any real fit)
+
+This amendment rests on synthetic outcomes and on the coverage-by-outcome
+table only. No college model has been fit to real outcomes.
+
+- **Nesting.** The first estimator shared one L2 penalty between the pick
+  spline and the college inputs. On synthetic data with no college effect it
+  lost to its own comparator (bootstrap win share 0-8%), because a strong
+  penalty flattened the pick curve. The full model now nests the comparator:
+  the comparator's fitted logit is an unpenalized offset, the intercept is
+  free, and only the college inputs carry the L2 penalty (`C` from
+  {0.01, 0.03, 0.1, 0.3, 1, 3}, leave-one-class-out on training classes).
+  The comparator's own `C` is chosen as before.
+- **Fewer inputs.** Penalized inputs are age, two production inputs per
+  position (WR/TE: share of team receiving yards, receiving yards per team
+  pass attempt; RB: scrimmage yards per team play, share of team receiving
+  yards; QB: yards per pass attempt, rushing yards per game), and one
+  "no college statistics" indicator.
+- **Moved out of the gate model:** size (weight, height) and the 40-yard time.
+  40-yard coverage falls from 89% (2005-2008 classes) to 75% (2017-2020) and
+  52% (2021-2026), so its missing indicator changes meaning between training
+  and test classes. Size and athletic results stay descriptive.
+- **Power** (`tools/prospect_gate_power_check.py`, 20 seeds, synthetic truth
+  `-log(pick) + effect * z + 2.5` with `z` the within-position standardized
+  share of team receiving yards, RB and WR, test classes 2014-2022):
+
+  | Effect per SD | Pass rate | Median win share | Mean Brier difference |
+  |---|---|---|---|
+  | 0.0 | 0.10 | 0.39 | +0.00017 |
+  | 0.2 | 0.20 | 0.54 | -0.00008 |
+  | 0.4 | 0.25 | 0.78 | -0.00077 |
+  | 0.6 | 0.55 | 0.95 | -0.00262 |
+
+  The false-pass rate at no effect is 10%, as the 90% bar intends. Power is
+  low below an effect of 0.6 per standard deviation, so a fail means "not
+  shown with nine test classes", not "no college value". The label, the
+  metric, the 90% bar, and the test classes do not change. The gate report
+  includes the paired Brier difference with its 80% class-bootstrap interval.
