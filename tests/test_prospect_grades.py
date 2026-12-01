@@ -214,6 +214,12 @@ class MarketSnapshotTest(unittest.TestCase):
         self.assertFalse(any("key" in entry["url"].lower() for entry in manifest["files"].values()))
         self.assertEqual(len(calls) - first_calls, 2)  # only the unpublished 2027 rookie lists are retried
 
+    def test_empty_current_rankings_stop_the_snapshot(self):
+        with tempfile.TemporaryDirectory() as root, mock.patch.dict(os.environ, {"PROSPECT_GRADES_MARKET_DIR": root}), \
+                mock.patch.object(market.time, "sleep"):
+            with self.assertRaises(RuntimeError):
+                market.snapshot_market(date(2026, 12, 1), fetch=lambda *_: {"players": []}, log=lambda _: None)
+
 
 if __name__ == "__main__":
     unittest.main()

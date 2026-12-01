@@ -29,13 +29,16 @@ def market_dir():
 
 
 def market_requests(as_of):
-    """(file name, source, URL, query) for one snapshot."""
+    """(file name, source, URL, query, optional) for one snapshot.
+
+    Only next season's rookie lists may be empty (not published yet).
+    """
     season = as_of.year if as_of.month >= 3 else as_of.year - 1
     requests = [
         ("fantasypros_dynasty_1qb.json", "fantasypros", FANTASYPROS_RANKINGS.format(season=season),
-         {"type": "dynasty", "scoring": "PPR", "position": "ALL"}),
+         {"type": "dynasty", "scoring": "PPR", "position": "ALL"}, False),
         ("fantasypros_dynasty_superflex.json", "fantasypros", FANTASYPROS_RANKINGS.format(season=season),
-         {"type": "dynasty", "scoring": "PPR", "position": "OP"}),
+         {"type": "dynasty", "scoring": "PPR", "position": "OP"}, False),
     ]
     for rookie_season in (season, season + 1):
         for name, position in (("1qb", "ALL"), ("superflex", "OP")):
@@ -43,11 +46,13 @@ def market_requests(as_of):
                 f"fantasypros_rookies_{rookie_season}_{name}.json", "fantasypros",
                 FANTASYPROS_RANKINGS.format(season=rookie_season),
                 {"type": "rookies", "scoring": "PPR", "position": position},
+                rookie_season > season,
             ))
     for name, qbs, teams in (("1qb_10team", 1, 10), ("superflex_12team", 2, 12)):
         requests.append((
             f"fantasycalc_dynasty_{name}.json", "fantasycalc", FANTASYCALC_VALUES,
             {"isDynasty": "true", "numQbs": qbs, "numTeams": teams, "ppr": 1},
+            False,
         ))
     return requests
 
@@ -59,7 +64,7 @@ def snapshot_market(as_of, fetch=None, log=print):
     target.mkdir(parents=True, exist_ok=True)
     manifest_path = target / "manifest.json"
     manifest = json.loads(manifest_path.read_text()) if manifest_path.exists() else {"files": {}}
-    for file_name, source, url, query in market_requests(as_of):
+    for file_name, source, url, query, optional in market_requests(as_of):
         path = target / f"{file_name}.gz"
         if path.exists():
             continue
@@ -67,7 +72,9 @@ def snapshot_market(as_of, fetch=None, log=print):
         if source == "fantasypros":
             time.sleep(FANTASYPROS_REQUEST_INTERVAL)
             if not document.get("players"):
-                log(f"skipped {file_name}: no rankings published")
+                if not optional:
+                    raise RuntimeError(f"{file_name}: FantasyPros returned no rankings")
+                log(f"skipped {file_name}: not published yet")
                 continue
         body = json.dumps(document, separators=(",", ":")).encode()
         path.write_bytes(gzip.compress(body, mtime=0))

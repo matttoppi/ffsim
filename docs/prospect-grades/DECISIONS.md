@@ -101,9 +101,12 @@ dynasty integration needs its own decision.
 
 The Phase 0 baseline is a straight line in log(pick), and it is poorly
 calibrated: on the Duck test classes it predicts 0.29 for round-2 RBs that
-hit at 0.64, and 0.22 for round-2 WRs that hit at 0.42. A Phase 1 model could
-pass the gate only by fitting the pick curve better, with no college
-information. So the gate's comparator is now the Phase 1 model restricted to
+hit at 0.64, and 0.22 for round-2 WRs that hit at 0.42. Part of the gap is
+the curve shape, and part is era variation: round-2 RBs hit at 0.21 in the
+2010-2013 classes (training) and 0.75 in 2014-2017 (test), with no steady
+trend across eras and small cells. A Phase 1 model could pass the gate only by
+fitting the pick curve better, with no college information. So the gate's
+comparator is now the Phase 1 model restricted to
 its draft-capital terms (the same functional form and fitting procedure,
 without the college, age, and athletic inputs). The log-pick baseline stays as
 a descriptive reference. This change only raises the bar.
