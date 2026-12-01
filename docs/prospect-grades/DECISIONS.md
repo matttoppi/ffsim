@@ -554,3 +554,27 @@ classes are therefore not a clean test of this specification.
 - PG-014 (percentile scale, league-specific score) and the PG-013 grade
   engines are retired. PG-011 stays the record of the league-specific
   pre-draft evaluation.
+
+### PG-015 second amendment (2026-12-01): one grade anchor; changes tested and rejected
+
+- One anchor for every position. With a per-position anchor, high-ranked TEs
+  graded highest of all positions and hit less often; mature Generational
+  players became starters at 43%, below Elite. The outcome `y` is already
+  measured against each position's own elite line, so one anchor (the 99th
+  percentile of the training scout expectation over all positions) gives a
+  tier the same meaning at every position. Mature tier outcomes then rise
+  in order: Generational 4 players, 100% starters; Elite 27, 56%; Upside 69,
+  32%; Draftable 123, 22%; Avoid 153, 6%; Undraftable 335, 3%. Generational
+  is RBs only, because RBs produce sooner in NFL years 1-4. The map is
+  presentation; the prospective test is unchanged.
+- Rejected after a walk-forward test (classes 2014-2022): choosing the
+  rank-slope pooling by leave-one-class-out (worse in every class
+  resample) and a power-conference flag in the college profile (better in
+  45% of resamples: no gain). Top TEs are over-predicted by the model only
+  a little (expected 0.72, observed 0.52, six players).
+- Comparison with Broadly's published RB and WR grades (Google Sheets,
+  2016/2017-2025 classes, matched by name; his grades are made after the
+  NFL draft and may include later revisions). Spearman with our as-issued
+  grades: RB 0.67, WR 0.78. Starter AUC on mature classes: RB ours 0.863,
+  actual pick 0.853, Broadly 0.876; WR ours 0.755, actual pick 0.793,
+  Broadly 0.853. The WR gap is the largest known weakness of the model.

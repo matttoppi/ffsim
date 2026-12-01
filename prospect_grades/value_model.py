@@ -17,7 +17,7 @@ PICK_CAP = 262
 SLOPE_PENALTY = 50.0
 PROFILE_PENALTIES = (1.0, 3.0, 10.0, 30.0, 100.0, 300.0)
 ADJUSTMENT_CAP = 0.25
-GRADE_ANCHOR_QUANTILE = 0.99  # PG-015 amendment: the grade anchor is a position's top 1% scout expectation
+GRADE_ANCHOR_QUANTILE = 0.99  # PG-015 amendments: one anchor, the top 1% scout expectation over all positions
 PROFILE = {
     "QB": ["rush_yards_per_game", "age"],
     "RB": ["scrimmage_yards_per_team_play", "rec_yards_share", "age"],
@@ -158,9 +158,10 @@ class ValueModel:
     def fit(self, train, penalty=None):
         self.scout = ScoutPrior().fit(train)
         self.anchors = {p: self.scout.anchor(p) for p in POSITIONS}
-        scout_train = pd.Series(self.scout.predict(train), index=train.index)
-        self.grade_anchors = {p: float(scout_train[train.position.eq(p)].quantile(GRADE_ANCHOR_QUANTILE))
-                              for p in POSITIONS}
+        # `y` is already measured against each position's own elite line, so one anchor gives a tier the same
+        # meaning at every position (a per-position anchor graded top TEs above their record).
+        shared = float(np.quantile(self.scout.predict(train), GRADE_ANCHOR_QUANTILE))
+        self.grade_anchors = {p: shared for p in POSITIONS}
         self.penalty = penalty if penalty is not None else self._choose_penalty(train)
         self.profile = ProfileInputs().fit(train)
         residual = train.y.to_numpy(dtype=float) - self.scout.predict(train)

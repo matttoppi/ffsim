@@ -124,9 +124,13 @@ league-free grade out of 4 with tiers replaced the league-specific grade on
 - League-free grade (PG-015, exploratory on classes already used, 2014-2022,
   711 players): RMSE 0.383 against 0.388 for ESPN rank alone; wins in 99.4%
   of class resamples and 7 of 9 classes; Spearman rises at every position.
-  Tier outcomes (mature): Generational 7 players, 43% starters; Elite 47,
-  47%; Upside 80, 28%; Draftable 118, 16%; Avoid 155, 8%; Undraftable 304,
-  3%. Top TE prospects grade highest and hit less often (PG-015 amendment).
+  With one grade anchor for all positions (PG-015 second amendment), mature
+  tier outcomes rise in order: Generational 4 players, 100% starters; Elite
+  27, 56%; Upside 69, 32%; Draftable 123, 22%; Avoid 153, 6%; Undraftable
+  335, 3%.
+- Against Broadly's published grades (after the draft): starter AUC RB 0.863
+  ours against 0.876 his; WR 0.755 against 0.853 (the actual pick alone:
+  0.793). WR is the weakest position of the model.
 - Tests: `tests/test_prospect_grades.py` (28) and `tests/test_prospect_board.py`
   (29) pass; 125 in the suite.
 
