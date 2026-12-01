@@ -1,11 +1,14 @@
 import argparse
+import json
 from datetime import date
 
 import pandas as pd
 
 from ffsim.paths import PROJECT_ROOT
 
-from prospect_grades import baseline, market, sources
+import numpy as np
+
+from prospect_grades import baseline, college, college_sources, market, model, sources
 from prospect_grades.formats import load_formats
 from prospect_grades.labels import build_labels, drafted_sample
 from prospect_grades.paths import OUTPUT_DIR, derived_dir, raw_dir
@@ -19,7 +22,7 @@ GATE_POSITIONS = ("RB", "WR")
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m prospect_grades")
-    parser.add_argument("command", choices=("snapshot", "labels", "baseline", "market-snapshot"))
+    parser.add_argument("command", choices=("snapshot", "labels", "baseline", "market-snapshot", "college", "gate"))
     parser.add_argument("--as-of", type=date.fromisoformat, default=date.today())
     args = parser.parse_args(argv)
     {
@@ -27,6 +30,8 @@ def main(argv=None):
         "labels": run_labels,
         "baseline": run_baseline,
         "market-snapshot": run_market_snapshot,
+        "college": run_college,
+        "gate": run_gate,
     }[args.command](args.as_of)
 
 
@@ -96,6 +101,67 @@ def run_baseline(as_of):
     ]
     (OUTPUT_DIR / "baseline_report.md").write_text("\n".join(report) + "\n")
     print("\n".join(report))
+
+
+def run_college(as_of):
+    labels = pd.read_parquet(derived_dir() / "labels.parquet")
+    college_sources.download(int(labels.draft_class.max()))
+    college_sources.download_espn_box()
+    inputs = college.build_inputs(labels)
+    inputs.to_parquet(derived_dir() / "inputs.parquet", index=False)
+    print(inputs.college_link.value_counts().to_string())
+
+
+GATE_RECORD = "phase1_gate.json"
+
+
+def run_gate(as_of):
+    """Score the PG-009 gate once; a second run refuses to overwrite the record."""
+    OUTPUT_DIR.mkdir(parents=True, exist_ok=True)
+    record_path = OUTPUT_DIR / GATE_RECORD
+    if record_path.exists():
+        raise SystemExit(f"The gate was already scored: {record_path}")
+    labels = pd.read_parquet(derived_dir() / "labels.parquet")
+    inputs = pd.read_parquet(derived_dir() / "inputs.parquet")
+    allowed = ["draft_class", "overall_pick", "age", "college_athlete_id", *sorted(model.PRODUCTION_COLUMNS)]
+    frame = labels[["draft_class", "overall_pick", "position", "player_name", "format_id", "censored", "starter_hit"]].merge(
+        inputs[allowed], on=["draft_class", "overall_pick"], how="left", validate="m:1",
+    )
+    predicted = model.walk_forward(frame, "starter_hit", GATE_FORMAT, list(GATE_POSITIONS))
+    tested = predicted[~predicted.censored & predicted.draft_class.ge(2014)]
+    win_share = baseline.class_bootstrap(tested, "starter_hit", "p_model", "p_capital_only")
+    differences = _bootstrap_differences(tested)
+    record = {
+        "as_of": as_of.isoformat(),
+        "test_classes": f"{tested.draft_class.min()}-{tested.draft_class.max()}",
+        "players": int(len(tested)),
+        "brier_model": baseline.brier(tested.p_model, tested.starter_hit),
+        "brier_capital_only": baseline.brier(tested.p_capital_only, tested.starter_hit),
+        "model_wins_share": win_share,
+        "brier_difference_80pct_interval": [float(np.quantile(differences, 0.1)), float(np.quantile(differences, 0.9))],
+        "passed": bool(win_share >= 0.9),
+        "by_position": {
+            position: {
+                "brier_model": baseline.brier(rows.p_model, rows.starter_hit),
+                "brier_capital_only": baseline.brier(rows.p_capital_only, rows.starter_hit),
+            }
+            for position, rows in tested.groupby("position")
+        },
+    }
+    predicted.to_csv(OUTPUT_DIR / "phase1_gate_predictions.csv", index=False)
+    record_path.write_text(json.dumps(record, indent=2))
+    print(json.dumps(record, indent=2))
+
+
+def _bootstrap_differences(tested):
+    rng = np.random.default_rng(baseline.GATE_SEED)
+    classes = np.array(sorted(tested.draft_class.unique()))
+    by_class = {c: tested[tested.draft_class.eq(c)] for c in classes}
+    differences = []
+    for _ in range(baseline.GATE_RESAMPLES):
+        sample = pd.concat([by_class[c] for c in rng.choice(classes, size=len(classes), replace=True)])
+        differences.append(baseline.brier(sample.p_model, sample.starter_hit) - baseline.brier(sample.p_capital_only, sample.starter_hit))
+    return np.array(differences)
 
 
 def markdown_table(frame):

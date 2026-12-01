@@ -9,7 +9,7 @@ from unittest import mock
 import numpy as np
 import pandas as pd
 
-from prospect_grades import baseline, market, season_scoring
+from prospect_grades import baseline, college, market, model, season_scoring
 from prospect_grades.formats import LeagueFormat, load_formats
 from prospect_grades.labels import build_labels, class_mature, drafted_sample, season_complete
 from prospect_grades.season_scoring import check_scoring_supported, score_seasons
@@ -244,6 +244,76 @@ class MarketSnapshotTest(unittest.TestCase):
         march = {name for name, *_ in market.market_requests(date(2027, 3, 1))}
         self.assertIn("fantasypros_rookies_2027_1qb.json", february)
         self.assertIn("fantasypros_rookies_2028_1qb.json", march)
+
+
+class CollegeLinkTest(unittest.TestCase):
+    def athletes(self):
+        return pd.DataFrame([
+            {"athlete_id": "11", "season": 2019, "team_id": 99, "athlete_name": "Ja'Marr Chase"},
+            {"athlete_id": "22", "season": 2008, "team_id": 59, "athlete_name": "Calvin Johnson Jr."},
+            {"athlete_id": "33", "season": 2008, "team_id": 7, "athlete_name": "Chris Smith"},
+            {"athlete_id": "34", "season": 2008, "team_id": 7, "athlete_name": "Chris Smith"},
+        ])
+
+    def picks(self, **overrides):
+        row = {"draft_class": 2021, "overall_pick": 5, "player_name": "Ja'Marr Chase", "cfbd_name": "Ja'Marr Chase",
+               "cfbd_athlete_id": "11", "college_team_id": 99}
+        row.update(overrides)
+        return pd.DataFrame([row])
+
+    def test_college_identifier_is_used_when_it_has_a_recent_season(self):
+        linked = college.link_college_athletes(self.picks(), self.athletes())
+        self.assertEqual((linked.college_athlete_id[0], linked.college_link[0]), ("11", "college_id"))
+
+    def test_name_and_team_fallback_and_ambiguous_names(self):
+        by_name = college.link_college_athletes(self.picks(
+            draft_class=2009, player_name="Calvin Johnson", cfbd_name="Calvin Johnson", cfbd_athlete_id="9999999", college_team_id=59,
+        ), self.athletes())
+        self.assertEqual((by_name.college_athlete_id[0], by_name.college_link[0]), ("22", "name_and_team"))
+        ambiguous = college.link_college_athletes(self.picks(
+            draft_class=2009, player_name="Chris Smith", cfbd_name="Chris Smith", cfbd_athlete_id=None, college_team_id=7,
+        ), self.athletes())
+        self.assertIsNone(ambiguous.college_athlete_id[0])
+        self.assertEqual(ambiguous.college_link[0], "ambiguous")
+
+    def test_seasons_after_the_window_are_not_used_for_the_link(self):
+        late = college.link_college_athletes(self.picks(draft_class=2025), self.athletes())
+        self.assertEqual(late.college_link[0], "not_found")
+
+
+class NestedModelTest(unittest.TestCase):
+    def frame(self, effect, seed=3, classes=range(2005, 2015)):
+        rng = np.random.default_rng(seed)
+        rows = []
+        for draft_class in classes:
+            for pick in range(1, 81):
+                share = rng.normal(0.2, 0.08)
+                logit = -np.log(pick) + 1.5 + effect * (share - 0.2) / 0.08
+                rows.append({
+                    "draft_class": draft_class, "overall_pick": pick, "position": "WR", "format_id": "f",
+                    "censored": False, "age": rng.normal(21.5, 1), "rec_yards_share": share,
+                    "rec_yards_per_team_pass": share * 10, "college_athlete_id": "x",
+                    "hit": int(rng.random() < 1 / (1 + np.exp(-logit))),
+                })
+        return pd.DataFrame(rows)
+
+    def test_strongest_penalty_reduces_the_full_model_to_the_comparator(self):
+        train = self.frame(effect=0.0)
+        capital = model.CapitalModel(1.0).fit(train, "hit")
+        full = model.FullModel("WR", 1.0, 1e-8).fit(train, "hit")
+        np.testing.assert_allclose(full.logit(train), capital.logit(train), atol=1e-3)
+
+    def test_full_model_finds_a_strong_college_signal(self):
+        train = self.frame(effect=1.0)
+        full = model.FullModel("WR", 1.0, 1.0).fit(train, "hit")
+        # params: intercept, age, then two collinear production inputs that share the true effect of 1.0.
+        self.assertAlmostEqual(full.params[2] + full.params[3], 1.0, delta=0.3)
+        self.assertLess(abs(full.params[1]), 0.3)
+
+    def test_walk_forward_scores_only_classes_with_six_mature_training_classes(self):
+        predicted = model.walk_forward(self.frame(effect=0.5, classes=range(2005, 2016)), "hit", "f", ["WR"])
+        self.assertEqual(sorted(predicted.draft_class.unique()), [2014, 2015])
+        self.assertTrue(predicted.p_model.between(0, 1).all())
 
 
 if __name__ == "__main__":
