@@ -64,9 +64,10 @@ dynasty integration needs its own decision.
   two seasons at that tier or better. Binary labels: `starter_hit`,
   `elite_hit`. The value label is the mean of the two highest season values.
 - A class is mature when its fourth season is complete. A season `s` is
-  complete when the as-of date is on or after 15 February of `s + 1`. Classes
-  that are not mature keep their partial outcome, are marked `censored`, and
-  are not used to train or test.
+  complete when the as-of date is on or after 15 February of `s + 1`. A season
+  that is not complete is `pending` and does not count. Classes that are not
+  mature keep their partial outcome, are marked `censored`, and are not used to
+  train or test.
 
 ## PG-006 Sample and identity
 
@@ -114,15 +115,20 @@ a descriptive reference. This change only raises the bar.
 ## PG-008 Market snapshots
 
 - Old market rankings cannot be downloaded later, so a daily job saves the
-  current market under the run date: FantasyPros dynasty rankings (1QB and
-  superflex `OP`), FantasyPros rookie rankings for this season and the next
-  (saved once FantasyPros publishes them), and FantasyCalc dynasty values
-  (10-team 1QB and 12-team superflex).
+  current market under the run date: FantasyPros dynasty and rookie rankings
+  (1QB `ALL` and superflex `OP`) for this rankings season and the next (a list
+  is saved once FantasyPros publishes it), and FantasyCalc dynasty values
+  (10-team 1QB and 12-team superflex). The rankings season starts in March.
 - Files are gzip JSON in `PROSPECT_GRADES_MARKET_DIR`, default
-  `~/.local/share/prospect_grades/market/<date>/`, with a manifest. They live
-  outside the repository and its worktrees so that a worktree removal cannot
-  delete them. The FantasyPros API key is never written to a file.
-- The job is the Mac launch agent `com.matt.prospect-grades.market-snapshot`
-  (09:15 daily, and at load). A run that a sleeping Mac misses runs at wake.
+  `~/.local/share/prospect_grades/market/<date>/`, with a manifest written
+  after each file. They live outside the repository and its worktrees. The
+  FantasyPros API key is never written to a file.
+- Each file is saved on its own. A failed source is logged and retried at the
+  next run; the job then exits non-zero. An empty list counts as not published.
+- `prospect_grades/market.py` uses the standard library only. The Mac launch
+  agent `com.matt.prospect-grades.market-snapshot` (09:15 daily, and at load)
+  runs an installed copy, `~/.local/share/prospect_grades/bin/market_snapshot.py`,
+  with `/usr/bin/python3`, so work in a worktree cannot break the job. Copy
+  the module there again after a change.
 - Use: the market baseline (rookie ADP proxy) for Phase 2 and 3 tests, and the
   "model minus market" view. Private use only (PG-002).

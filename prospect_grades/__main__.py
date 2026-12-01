@@ -3,6 +3,8 @@ from datetime import date
 
 import pandas as pd
 
+from ffsim.paths import PROJECT_ROOT
+
 from prospect_grades import baseline, market, sources
 from prospect_grades.formats import load_formats
 from prospect_grades.labels import build_labels, drafted_sample
@@ -33,7 +35,9 @@ def run_snapshot(as_of):
 
 
 def run_market_snapshot(as_of):
-    print(f"market snapshot: {market.snapshot_market(as_of)}")
+    failures = market.snapshot_market(as_of, market.read_env_file(PROJECT_ROOT / ".env", "FANTASYPROS_API_KEY"))
+    if failures:
+        raise SystemExit(f"market snapshot failed for {failures}")
 
 
 def run_labels(as_of):

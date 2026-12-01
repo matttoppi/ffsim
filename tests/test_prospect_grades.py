@@ -129,6 +129,14 @@ class LabelTest(unittest.TestCase):
         labels = build_labels(self.sample(), self.tiered([(2016, "elite", 8.0)]), date(2026, 12, 1))
         self.assertEqual(labels.iloc[0].starter_hit, 0)
 
+    def test_incomplete_seasons_are_pending_and_do_not_count(self):
+        labels = build_labels(
+            self.sample(draft_class=2025), self.tiered([(2025, "starter", 3.0), (2026, "elite", 9.0)]), date(2026, 12, 1)
+        )
+        row = labels.iloc[0]
+        self.assertEqual((row.tier_y1, row.tier_y2, row.tier_y3), ("starter", "pending", "pending"))
+        self.assertEqual((row.elite_seasons, row.value, row.censored), (0, 1.5, True))
+
     def test_maturity_follows_the_fourth_season(self):
         as_of = date(2026, 12, 1)
         self.assertFalse(season_complete(2026, as_of))
@@ -188,37 +196,54 @@ class WalkForwardTest(unittest.TestCase):
 
 
 class MarketSnapshotTest(unittest.TestCase):
-    def test_snapshot_saves_dated_files_without_the_api_key_and_keeps_existing_files(self):
+    def run_snapshot(self, root, fetch, as_of=date(2026, 12, 1)):
+        with mock.patch.dict(os.environ, {"PROSPECT_GRADES_MARKET_DIR": root}), mock.patch.object(market.time, "sleep"):
+            failures = market.snapshot_market(as_of, "secret-key", fetch=fetch, log=lambda _: None)
+        target = Path(root) / as_of.isoformat()
+        return failures, sorted(path.name for path in target.iterdir()), json.loads((target / "manifest.json").read_text())
+
+    def test_saves_dated_files_skips_unpublished_lists_and_keeps_saved_files(self):
         calls = []
 
-        def fetch(source, url, query):
-            calls.append((source, query.get("type"), query.get("position")))
+        def fetch(source, url, query, api_key):
+            calls.append(url)
             if source == "fantasycalc":
                 return [{"player": {"name": "A"}, "value": 1}]
-            if query["type"] == "rookies" and url.endswith("/2027/consensus-rankings"):
+            if "/2027/" in url and query["type"] == "rookies":
                 return {"players": []}
             return {"players": [{"player_name": "A"}], "last_updated": "12/01"}
 
-        with tempfile.TemporaryDirectory() as root, mock.patch.dict(os.environ, {"PROSPECT_GRADES_MARKET_DIR": root}), \
-                mock.patch.object(market.time, "sleep"):
-            target = market.snapshot_market(date(2026, 12, 1), fetch=fetch, log=lambda _: None)
-            saved = sorted(path.name for path in target.iterdir())
-            manifest = json.loads((target / "manifest.json").read_text())
+        with tempfile.TemporaryDirectory() as root:
+            failures, saved, manifest = self.run_snapshot(root, fetch)
             first_calls = len(calls)
-            market.snapshot_market(date(2026, 12, 1), fetch=fetch, log=lambda _: None)
+            self.run_snapshot(root, fetch)
 
-        self.assertEqual(Path(target).name, "2026-12-01")
+        self.assertEqual(failures, [])
         self.assertIn("fantasypros_rookies_2026_superflex.json.gz", saved)
+        self.assertIn("fantasypros_dynasty_2027_1qb.json.gz", saved)
         self.assertIn("fantasycalc_dynasty_superflex_12team.json.gz", saved)
         self.assertNotIn("fantasypros_rookies_2027_1qb.json.gz", saved)
-        self.assertFalse(any("key" in entry["url"].lower() for entry in manifest["files"].values()))
-        self.assertEqual(len(calls) - first_calls, 2)  # only the unpublished 2027 rookie lists are retried
+        self.assertFalse(any("secret-key" in json.dumps(entry) for entry in manifest["files"].values()))
+        self.assertEqual(len(calls) - first_calls, 2)  # only the unpublished lists are requested again
 
-    def test_empty_current_rankings_stop_the_snapshot(self):
-        with tempfile.TemporaryDirectory() as root, mock.patch.dict(os.environ, {"PROSPECT_GRADES_MARKET_DIR": root}), \
-                mock.patch.object(market.time, "sleep"):
-            with self.assertRaises(RuntimeError):
-                market.snapshot_market(date(2026, 12, 1), fetch=lambda *_: {"players": []}, log=lambda _: None)
+    def test_one_failed_source_does_not_stop_the_others(self):
+        def fetch(source, url, query, api_key):
+            if source == "fantasypros":
+                raise OSError("down")
+            return [{"player": {"name": "A"}, "value": 1}]
+
+        with tempfile.TemporaryDirectory() as root:
+            failures, saved, manifest = self.run_snapshot(root, fetch)
+
+        self.assertEqual(len(failures), 8)
+        self.assertEqual(saved, ["fantasycalc_dynasty_1qb_10team.json.gz", "fantasycalc_dynasty_superflex_12team.json.gz", "manifest.json"])
+        self.assertEqual(len(manifest["files"]), 2)
+
+    def test_rankings_season_starts_in_march(self):
+        february = {name for name, *_ in market.market_requests(date(2027, 2, 28))}
+        march = {name for name, *_ in market.market_requests(date(2027, 3, 1))}
+        self.assertIn("fantasypros_rookies_2027_1qb.json", february)
+        self.assertIn("fantasypros_rookies_2028_1qb.json", march)
 
 
 if __name__ == "__main__":

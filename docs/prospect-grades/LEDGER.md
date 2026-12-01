@@ -59,9 +59,8 @@ draft capital as an input. Evaluate against PG-007.
 
 ## Open items
 
-- Market snapshots run daily since 2026-12-01 (PG-008). The launch agent
-  runs from the `ffsim-prospect-grades` worktree; point it at the new path
-  before that worktree is removed.
+- Market snapshots run daily since 2026-12-01 (PG-008), from an installed
+  copy of `prospect_grades/market.py`. Copy the module again after a change.
 - Phase 1 needs a CollegeFootballData API key (free tier is enough).
 - `docs/draft-intelligence/VALUE_MODEL_BOUNDARIES.md` exists only on
   `feat/draft-intelligence`. Add a prospect-grade row there when the branches

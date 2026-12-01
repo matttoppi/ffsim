@@ -49,22 +49,25 @@ def build_labels(sample, tiered, as_of):
             years = [pick.draft_class + offset for offset in range(OUTCOME_YEARS)]
             observed = [season for season in years if season_complete(season, as_of)]
             tiers, values = [], []
-            for season in years:
+            for season in observed:
                 record = lookup.get((pick.gsis_id, season)) if isinstance(pick.gsis_id, str) else None
                 tiers.append(TIER_RANK[record["tier"]] if record else 0)
                 values.append(record["value"] if record else 0.0)
-            best_two_tiers = sorted(tiers, reverse=True)[:2]
-            best_two_values = sorted(values, reverse=True)[:2]
+            best_two_tiers = sorted(tiers, reverse=True)[:2] + [0, 0]
+            best_two_values = sorted(values, reverse=True)[:2] + [0.0, 0.0]
             rows.append({
                 **pick._asdict(),
                 "format_id": format_id,
-                **{f"tier_y{index + 1}": TIER_NAMES[tier] for index, tier in enumerate(tiers)},
+                **{
+                    f"tier_y{index + 1}": TIER_NAMES[tiers[index]] if index < len(tiers) else "pending"
+                    for index in range(OUTCOME_YEARS)
+                },
                 "starter_seasons": sum(tier >= TIER_RANK["starter"] for tier in tiers),
                 "elite_seasons": sum(tier >= TIER_RANK["elite"] for tier in tiers),
                 "label_tier": TIER_NAMES[best_two_tiers[1]],
                 "starter_hit": int(best_two_tiers[1] >= TIER_RANK["starter"]),
                 "elite_hit": int(best_two_tiers[1] >= TIER_RANK["elite"]),
-                "value": sum(best_two_values) / 2,
+                "value": sum(best_two_values[:2]) / 2,
                 "seasons_complete": len(observed),
                 "censored": not class_mature(pick.draft_class, as_of),
             })
