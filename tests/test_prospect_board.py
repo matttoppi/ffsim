@@ -11,8 +11,8 @@ from unittest import mock
 import numpy as np
 import pandas as pd
 
-from prospect_grades import (board, board_view, experiment, history, history_view, market, pick_range, value_model,
-                             value_target)
+from prospect_grades import (board, board_view, compare_view, experiment, history, history_view, market, pick_range,
+                             value_model, value_target)
 from prospect_grades.pick_range import LAST_PICK, PickDistribution, PickRangeModel
 
 
@@ -389,6 +389,39 @@ class BoardTest(unittest.TestCase):
         html = board_view.render(document)
         self.assertNotIn("</script><b>", html)
         self.assertIn("__FROZEN_LABEL__", html)
+
+
+class CompareViewTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.past = value_model.walk_forward(synthetic_value_frame(classes=range(2005, 2016), censored_from=2015),
+                                            log=lambda _: None).assign(player_name=lambda f: f.player_name + "</script>")
+        cls.past = cls.past.assign(best_tier=cls.past.outcome_tier, seasons_complete=4)
+        cls.document = tiny_board()
+
+    def test_percentile_and_similar_grades_use_the_same_position(self):
+        data = compare_view.comparison_data(self.document, self.past)
+        for position, block in data["positions"].items():
+            past = self.past[self.past.position.eq(position)]
+            self.assertEqual(len(block["past"]), len(past))
+            for prospect in block["prospects"]:
+                expected = (past.grade < prospect["grade"] - 0.005).mean()
+                self.assertAlmostEqual(prospect["percentile"], expected, delta=0.05)
+                self.assertGreaterEqual(prospect["similar"]["players"], compare_view.MIN_NEIGHBOURS)
+
+    def test_similar_grade_window_widens_to_the_nearest_players(self):
+        mature = pd.DataFrame({"grade": [0.1, 0.2, 3.9, 3.95, 3.97, 3.98, 3.99, 3.6, 3.5, 3.4],
+                               "outcome_tier": ["none"] * 2 + ["elite"] * 8})
+        result = compare_view.similar_grade_outcomes(0.15, mature)
+        self.assertEqual(result["players"], compare_view.MIN_NEIGHBOURS)
+        self.assertEqual(result["elite_rate"], 0.75)
+
+    def test_pages_embed_the_data_safely(self):
+        html = compare_view.render(self.document, self.past)
+        block = html.split('<script id="compare-data" type="application/json">')[1].split("</script>")[0]
+        names = [p["name"] for p in json.loads(block)["positions"]["WR"]["past"]]
+        self.assertTrue(names and all(name.endswith("</script>") for name in names))
+        self.assertIn("compare.html", compare_view.index_page(self.document))
 
 
 class FreezeTest(unittest.TestCase):
