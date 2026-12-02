@@ -721,3 +721,55 @@ make the command safe for a loop that tries many candidates.
   high. Only the check result counts, so a loop sends one final candidate
   to a check, not each step.
 
+## PG-019 First model search loop: no change, no check used (2026-12-01)
+
+The owner started a loop under PG-018: a researcher (GPT-6.2 Astra, high)
+proposed changes and an implementer and judge (Claude Opus 5.5, high)
+decided, built, and scored them on the practice set (classes 2005-2013).
+Two rounds ran.
+
+- Round 1 proposals:
+  1. A two-part model: the chance of a positive outcome times its size,
+     each a ridge fit on rank and college inputs, ESPN rank cap 250, and
+     rank 180 for an unranked prospect.
+  2. One shared coefficient for age (all positions) and for receiving
+     yards per team pass (WR and TE).
+  The researcher screened about 100 variants outside the logged command
+  before it chose them.
+- Logged practice tries 4-7 (PG-016: RMSE 0.35093):
+
+  | Candidate | RMSE | WR RMSE | Win share | Classes won |
+  |---|---|---|---|---|
+  | Shared age and receiving coefficients | 0.34931 | 0.30129 | 90.8% | 7 of 9 |
+  | Two-part, rank cap 250 | 0.34660 | 0.29740 | 94.9% | 7 of 9 |
+  | Two-part with shared coefficients | 0.34561 | 0.29686 | 96.4% | 7 of 9 |
+  | Two-part, rank cap 100 | 0.34841 | 0.29789 | 83.5% | 4 of 9 |
+
+- Round 2 (robustness, one new variant screened):
+  - Classes 2005 and 2012 give 81% of the two-part gain; without them its
+    win share is 70%.
+  - Rank cap 250 gives 42% of the gain. Most of that comes from practice
+    classes with many missing ESPN ranks. In the four practice classes with
+    85% coverage or more (classes 2014-2022 have 85-94%), raising the cap
+    increased the error, and the two-part model won only 2 of 4.
+  - A learned "no rank" flag was worse than the fixed rank 180.
+  - The shared coefficients lose 2005 and 2011 by about twice a typical
+    class win.
+  - The judge estimated at most about a 30% chance that the best candidate
+    reaches the 99.5% check bar, before any discount for the selection.
+- Decision: stop. No candidate is sent to a check; 4 of the 5 checks stay
+  unused. PG-016 stays the grade model.
+- Code: the shared-coefficient option stays (`ModelSpec.shared_profile_columns`,
+  default off, candidate `shared_age_receiving.py`). The two-part model was
+  removed before the merge. It is in commit `e2d03e9`, which the log lines
+  name, for reproduction.
+- Process notes for later loops:
+  - Count screens made outside the command. Round 1 made about 100, so
+    its logged practice scores are optimistic.
+  - The researcher read the log, which holds the check result of the
+    rank-cap-250 candidate (59%). One check number reached the search.
+    Later loops give the researcher a log copy without check entries.
+  - With nine practice classes, the practice set cannot show a gain at
+    the level the check needs. A loop is worth running only for an idea
+    with a broad gain across classes and rank bands, not for small tuning.
+
