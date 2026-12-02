@@ -11,8 +11,8 @@ from unittest import mock
 import numpy as np
 import pandas as pd
 
-from prospect_grades import (board, board_view, experiment, history, history_view, market, pick_range, value_model,
-                             value_target)
+from prospect_grades import (board, board_view, experiment, history, history_view, market, pick_range,
+                             predraft_measures, value_model, value_target)
 from prospect_grades.pick_range import LAST_PICK, PickDistribution, PickRangeModel
 
 
@@ -332,6 +332,53 @@ class SharedProfileTest(unittest.TestCase):
     def test_a_shared_column_outside_the_profile_is_refused(self):
         with self.assertRaises(ValueError):
             value_model.ProfileInputs(shared=("agee",))
+
+
+class PredraftMeasuresTest(unittest.TestCase):
+    def setUp(self):
+        self.recruits = pd.DataFrame([
+            {"id": 1, "athleteId": 77.0, "year": 2006, "ranking": 40, "name": "Sam Lane", "committedTo": "Ohio",
+             "stars": 4, "rating": 0.95},
+            {"id": 2, "athleteId": None, "year": 2007, "ranking": 900, "name": "Al Ray", "committedTo": "Iowa",
+             "stars": 2, "rating": 0.75},
+            {"id": 3, "athleteId": None, "year": 2007, "ranking": 950, "name": "Al Ray", "committedTo": "Utah",
+             "stars": 2, "rating": 0.74},
+            {"id": 4, "athleteId": None, "year": 2008, "ranking": 5, "name": "Bo Kim Jr.", "committedTo": "Rice",
+             "stars": 5, "rating": 0.99},
+            {"id": 5, "athleteId": None, "year": 2000, "ranking": 1, "name": "Cy Old", "committedTo": "Rice",
+             "stars": 5, "rating": 0.99},
+        ])
+        self.schools = {10: "Ohio", 20: "Iowa", 30: "Rice"}
+
+    def frame(self, rows):
+        return pd.DataFrame(rows, columns=["draft_class", "cfbd_athlete_id", "cfbd_name", "college_team_id"],
+                            index=[5, 3, 9, 1][:len(rows)])
+
+    def test_recruit_match_by_id_then_name_and_school_then_unique_name(self):
+        frame = self.frame([(2011, 77, "Other Name", 10), (2011, None, "Al Ray", 20), (2012, None, "Bo Kim", 99),
+                            (2011, None, "Al Ray", 99)])
+        matches = predraft_measures.recruit_matches(frame, self.recruits, self.schools)
+        self.assertEqual(list(matches.index), [5, 3, 9, 1])
+        self.assertEqual(matches.recruit_rule.tolist()[:3], ["id", "name_and_school", "unique_name"])
+        self.assertTrue(pd.isna(matches.recruit_rule.iloc[3]))
+        self.assertEqual(matches.recruit_ranking.tolist()[:3], [40, 900, 5])
+
+    def test_recruit_outside_the_signing_window_is_not_matched(self):
+        frame = self.frame([(2010, None, "Cy Old", 30), (2014, None, "Sam Lane", 10), (2008, None, "Sam Lane", 10)])
+        matches = predraft_measures.recruit_matches(frame, self.recruits, self.schools)
+        self.assertTrue(matches.recruit_rule.isna().all())
+
+    def test_combine_join_uses_the_combine_year_and_skips_repeated_names(self):
+        combine = pd.DataFrame({"season": [2010, 2010, 2010, 2011], "name_key": ["joeday", "maxfox", "maxfox", "joeday"],
+                                "vertical": [38.0, 30.0, 31.0, 40.0]})
+        frame = self.frame([(2010, None, "Joe Day Jr.", 1), (2010, None, "Max Fox", 1), (2012, None, "Joe Day", 1)])
+        drills = predraft_measures.combine_drills(frame, combine, ["vertical"])
+        self.assertEqual(list(drills.index), [5, 3, 9])
+        self.assertEqual(drills.vertical.tolist()[0], 38.0)
+        self.assertTrue(drills.vertical.iloc[1:].isna().all())
+
+    def test_speed_score_is_about_100_for_a_typical_back(self):
+        self.assertAlmostEqual(predraft_measures.speed_score(215, 4.5), 105.0, delta=0.5)
 
 
 class ScoutScaleTest(unittest.TestCase):
