@@ -2,11 +2,16 @@
 
 - Practice set, classes 2005-2013: try any number of changes. Each class is
   graded by a model fit on the other practice classes. A change passes when
-  its error is lower than PG-016's (same sign rule of PG-016).
+  it beats PG-016 in 80% or more of class resamples.
 - Check set, classes 2014-2022: as-issued walk-forward. Only a change that
-  passed the practice set with the same file and the same data is scored,
-  and it passes with a class-resample win share of 97.5% or more.
+  passed the practice set with the same file and the same data is scored.
+  The set allows five checks in all; each needs a class-resample win share
+  of 99.5% (0.025 split over the five checks), so the chance that any noise
+  change passes stays at 2.5% or less.
 - Final test, classes 2023 and later: never scored here (see the ledger).
+- A candidate never sees the outcome or the actual NFL pick, which is known
+  only after the draft. Its `add_features` gets the rows in a shuffled order,
+  because the stored order follows the pick.
 
 The main score is the squared error on the outcome value `y`. WR error, WR
 rank correlation, and WR starter AUC are shown but do not decide. Every run
@@ -32,12 +37,17 @@ from prospect_grades.value_model import DEFAULT_SPEC, ModelSpec, ValueModel, wal
 
 PRACTICE_CLASSES = tuple(range(2005, 2014))
 CHECK_CLASSES = tuple(range(2014, 2023))
-CHECK_WIN_SHARE = 0.975
+PRACTICE_WIN_SHARE = 0.80
+CHECK_BUDGET = 5
+CHECK_WIN_SHARE = 1 - 0.025 / CHECK_BUDGET
 STAGES = ("practice", "check")
 LOG_FILE = PROJECT_ROOT / "docs" / "prospect-grades" / "experiment_log.jsonl"
 CANDIDATE_DIR = Path(__file__).resolve().parent / "candidates"
 BASELINE_CANDIDATE = CANDIDATE_DIR / "pg016_baseline.py"
 OUTCOME_COLUMNS = ("y", "outcome_tier", "best_tier", "seasons_complete")
+POST_DRAFT_COLUMNS = ("overall_pick",)
+HIDDEN_COLUMNS = (*OUTCOME_COLUMNS, *POST_DRAFT_COLUMNS, "player_name", "censored")
+SHUFFLE_SEED = 2027
 KEYS = ["draft_class", "overall_pick", "position"]
 
 
@@ -62,21 +72,28 @@ def load_candidate(path):
         raise SystemExit(f"{path.name}: unknown SPEC fields {sorted(unknown)}")
     if "profile_penalties" in overrides:
         overrides["profile_penalties"] = tuple(overrides["profile_penalties"])
-    return Candidate(path.stem, replace(DEFAULT_SPEC, **overrides), overrides, getattr(module, "add_features", None),
+    spec = replace(DEFAULT_SPEC, **overrides)
+    hidden = {column for columns in spec.profile.values() for column in columns} & set(HIDDEN_COLUMNS)
+    if hidden:
+        raise SystemExit(f"{path.name}: the profile uses outcome or post-draft columns {sorted(hidden)}")
+    return Candidate(path.stem, spec, overrides, getattr(module, "add_features", None),
                      hashlib.sha256(path.read_bytes()).hexdigest())
 
 
 def candidate_frame(frame, candidate):
-    """Add the candidate's inputs. `add_features` never sees the outcome columns."""
+    """Add the candidate's inputs from shuffled rows without the outcome or post-draft columns."""
     if candidate.add_features is None:
         return frame
-    outcomes = [column for column in OUTCOME_COLUMNS if column in frame]
-    featured = candidate.add_features(frame.drop(columns=outcomes).copy())
-    if not featured.index.equals(frame.index):
-        raise SystemExit(f"{candidate.name}: add_features must return every row in the same order")
-    if set(outcomes) & set(featured.columns):
-        raise SystemExit(f"{candidate.name}: add_features must not add outcome columns")
-    return featured.assign(**{column: frame[column] for column in outcomes})
+    hidden = [column for column in HIDDEN_COLUMNS if column in frame]
+    order = np.random.default_rng(SHUFFLE_SEED).permutation(len(frame))
+    shown = frame.drop(columns=hidden).iloc[order].reset_index(drop=True)
+    featured = candidate.add_features(shown.copy())
+    if not featured.index.equals(shown.index):
+        raise SystemExit(f"{candidate.name}: add_features must return every row in the order it got them")
+    if set(hidden) & set(featured.columns):
+        raise SystemExit(f"{candidate.name}: add_features must not add outcome or post-draft columns")
+    restored = featured.iloc[np.argsort(order)].set_index(frame.index)
+    return restored.assign(**{column: frame[column] for column in hidden})
 
 
 def practice_predictions(frame, spec):
@@ -146,17 +163,19 @@ def run(frame, candidate, stage, data_digests, code_version, log_file=LOG_FILE):
     if stage not in STAGES:
         raise SystemExit(f"unknown stage {stage}; use one of {STAGES}")
     entries = read_log(log_file)
+    checks_used = sum(entry["stage"] == "check" for entry in entries)
+    if stage == "check" and checks_used >= CHECK_BUDGET:
+        raise SystemExit(f"check refused: all {CHECK_BUDGET} checks of classes 2014-2022 are used. Only a new "
+                         "decision record that adds newly mature classes can open a new check set.")
     if stage == "check" and not any(
-            entry["stage"] == "practice" and entry["passed"] and entry["candidate_digest"] == candidate.digest
-            and entry["data"] == data_digests for entry in entries):
+            entry["stage"] == "practice" and entry["passed"] and entry.get("win_share_needed") == PRACTICE_WIN_SHARE
+            and entry["candidate_digest"] == candidate.digest and entry["data"] == data_digests for entry in entries):
         raise SystemExit(f"check refused: {candidate.name} has no passed practice run with this file and this data")
     frame = candidate_frame(frame, candidate)
     predict = practice_predictions if stage == "practice" else check_predictions
     metrics = compare(predict(frame, DEFAULT_SPEC), predict(frame, candidate.spec))
-    if stage == "practice":
-        passed = metrics["rmse_candidate"] < metrics["rmse_baseline"]
-    else:
-        passed = metrics["candidate_wins_share"] >= CHECK_WIN_SHARE
+    bar = PRACTICE_WIN_SHARE if stage == "practice" else CHECK_WIN_SHARE
+    passed = metrics["rmse_candidate"] < metrics["rmse_baseline"] and metrics["candidate_wins_share"] >= bar
     classes = PRACTICE_CLASSES if stage == "practice" else CHECK_CLASSES
     entry = {
         "time": datetime.now(timezone.utc).isoformat(timespec="seconds"),
@@ -171,7 +190,8 @@ def run(frame, candidate, stage, data_digests, code_version, log_file=LOG_FILE):
         "metrics": metrics,
         "passed": bool(passed),
         "try_number": len(entries) + 1,
-        "check_number": sum(entry["stage"] == "check" for entry in entries) + 1 if stage == "check" else None,
+        "check_number": checks_used + 1 if stage == "check" else None,
+        "win_share_needed": bar,
     }
     log_file = Path(log_file)
     log_file.parent.mkdir(parents=True, exist_ok=True)
