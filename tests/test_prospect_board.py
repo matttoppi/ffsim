@@ -313,6 +313,81 @@ class ValueModelTest(unittest.TestCase):
         self.assertEqual(int(graded.draft_class.min()), first)
 
 
+class SharedProfileTest(unittest.TestCase):
+    def test_default_keeps_one_coefficient_for_each_position_and_input(self):
+        self.assertEqual(value_model.DEFAULT_SPEC.shared_profile_columns, ())
+        self.assertIsNone(value_model.DEFAULT_SPEC.two_part)
+
+    def test_shared_column_is_the_sum_of_its_position_blocks(self):
+        frame = synthetic_value_frame(classes=range(2005, 2010))
+        plain = value_model.ProfileInputs().fit(frame)
+        shared = value_model.ProfileInputs(shared=("age",)).fit(frame)
+        names = [(p, c) for p, columns in value_model.PROFILE.items() for c in columns]
+        age = [i for i, (_, column) in enumerate(names) if column == "age"]
+        other = [i for i, (_, column) in enumerate(names) if column != "age"]
+        full, pooled = plain.transform(frame), shared.transform(frame)
+        np.testing.assert_allclose(pooled[:, :len(other)], full[:, other])
+        np.testing.assert_allclose(pooled[:, len(other)], full[:, age].sum(axis=1))
+        np.testing.assert_array_equal(pooled[:, -1], full[:, -1])
+
+
+class TwoPartModelTest(unittest.TestCase):
+    SPEC = value_model.ModelSpec(rank_cap=250, two_part={})
+
+    @classmethod
+    def setUpClass(cls):
+        frame = synthetic_value_frame()
+        # TE outcomes rise as the rank gets worse, so an unbounded fit would give TEs a negative rank slope.
+        te = frame.position.eq("TE")
+        frame.loc[te, "y"] = np.maximum(0, 0.6 * np.log(frame.loc[te, "espn_pre_draft_ranking"]) - 1.5)
+        cls.train = frame[~frame.censored]
+        cls.model = value_model.ValueModel(cls.SPEC).fit(cls.train)
+
+    def test_scout_value_never_rises_as_the_rank_gets_worse(self):
+        count = len(value_model.POSITIONS)
+        for params in (self.model.scout.chance_params, self.model.scout.size_params):
+            self.assertTrue((params[1 + count:1 + 2 * count] >= 0).all())
+        ranks = np.arange(1, 301)
+        for position in value_model.POSITIONS:
+            frame = pd.DataFrame({"position": position, "espn_pre_draft_ranking": ranks})
+            self.assertTrue((np.diff(self.model.scout.predict(frame)) <= 1e-12).all(), position)
+
+    def test_adjustment_stays_inside_its_cap_and_expected_is_scout_plus_adjustment(self):
+        extreme = self.train.assign(rec_yards_share=5.0, rec_yards_per_team_pass=50.0, rush_yards_per_game=500.0,
+                                    scrimmage_yards_per_team_play=25.0, age=17.0)
+        for frame in (self.train, extreme):
+            out = self.model.predict(frame)
+            anchors = frame.position.map(self.model.anchors).to_numpy()
+            self.assertTrue((out.adjustment.abs().to_numpy() <= self.SPEC.adjustment_cap * anchors + 1e-12).all())
+            np.testing.assert_allclose(out.expected, np.maximum(out.scout_value + out.adjustment, 0))
+            self.assertTrue(((out.grade >= 0) & (out.grade < 4)).all())
+            self.assertTrue((out.p_elite <= out.p_starter + 1e-12).all())
+
+    def test_a_better_college_profile_raises_the_grade(self):
+        prospect = self.train[self.train.position.eq("WR")].iloc[[0]].assign(espn_pre_draft_ranking=30.0)
+        low = self.model.predict(prospect.assign(rec_yards_per_team_pass=1.2)).grade.iloc[0]
+        high = self.model.predict(prospect.assign(rec_yards_per_team_pass=3.8)).grade.iloc[0]
+        self.assertGreater(high, low)
+
+    def test_slope_penalty_is_the_shared_plus_deviation_penalty_at_its_best_shared_slope(self):
+        split = 4.0
+        matrix = value_model._slope_penalty_matrix(split)
+        slopes = np.array([1.1, 1.3, 0.2, 0.9])
+        shared = np.linspace(-1, 3, 400001)
+        direct = np.min(shared ** 2 + split ** 2 * ((slopes[None, :] - shared[:, None]) ** 2).sum(axis=1))
+        self.assertAlmostEqual(slopes @ matrix @ slopes, direct, places=6)
+
+    def test_unknown_two_part_setting_is_refused(self):
+        with self.assertRaises(ValueError):
+            value_model.ModelSpec(two_part={"logit_penatly": 1.0}).two_part_settings()
+
+    def test_walk_forward_and_practice_run_with_the_two_part_form(self):
+        frame = synthetic_value_frame(classes=range(2005, 2016), censored_from=2030)
+        graded = value_model.walk_forward(frame, log=lambda _: None, spec=self.SPEC)
+        self.assertTrue(graded.expected.notna().all() and graded.scout_p_starter.notna().all())
+        self.assertTrue(graded.profile_penalty.str.startswith("two-part").all())
+
+
 class ScoutScaleTest(unittest.TestCase):
     def test_college_weight_grows_with_the_scout_expectation_and_is_bounded(self):
         scale = value_model.scout_scale([-0.1, 0.0, 0.5, 1.0, 2.0], np.ones(5))
