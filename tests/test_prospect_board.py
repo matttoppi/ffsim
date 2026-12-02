@@ -433,7 +433,22 @@ class CompareViewTest(unittest.TestCase):
         block = html.split('<script id="compare-data" type="application/json">')[1].split("</script>")[0]
         names = [p["name"] for p in json.loads(block)["positions"]["WR"]["past"]]
         self.assertTrue(names and all(name.endswith("</script>") for name in names))
-        self.assertIn("compare.html", compare_view.index_page(self.document))
+        self.assertIn("past.html", html)
+
+    def test_closest_past_players_are_nearest_first_with_complete_careers_only(self):
+        data = compare_view.comparison_data(self.document, self.past)
+        for position, block in data["positions"].items():
+            mature = self.past[self.past.position.eq(position) & ~self.past.censored]
+            names = set(mature.player_name)
+            for prospect in block["prospects"]:
+                closest = prospect["closest"]
+                self.assertEqual(len(closest), min(compare_view.CLOSEST_COUNT, len(mature)))
+                distances = [abs(c["grade"] - prospect["grade"]) for c in closest]
+                self.assertEqual(distances, sorted(distances))
+                self.assertTrue(all(c["name"] in names for c in closest))
+                farthest_kept = max(distances, default=0)
+                outside = mature[~mature.player_name.isin([c["name"] for c in closest])]
+                self.assertTrue(((outside.grade - prospect["grade"]).abs().round(2) >= round(farthest_kept, 2) - 0.01).all())
 
 
 class FreezeTest(unittest.TestCase):

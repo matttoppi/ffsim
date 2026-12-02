@@ -287,7 +287,7 @@ def run_site(as_of, site_dir):
         "board.html": (board_dir / f"board_{as_of.isoformat()}.html").read_text(),
         "compare.html": compare_page,
         "past.html": past_page.read_text(),
-        "index.html": compare_view.index_page(document),
+        "index.html": compare_page,
     }
     site_dir.mkdir(parents=True, exist_ok=True)
     for name, html in pages.items():
