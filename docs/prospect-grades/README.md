@@ -57,6 +57,7 @@ python -m prospect_grades market-snapshot   # dated market and ESPN prospect sna
 python -m prospect_grades history    # as-issued league-free past grades and the past-classes page
 python -m prospect_grades experiment --candidate prospect_grades/candidates/<file>.py [--stage check]   # score a model change (PG-018)
 python -m prospect_grades board --as-of 2026-12-01 [--supplement extra.csv] [--freeze]
+python -m prospect_grades site --as-of 2026-12-01   # private pages (board, class comparison, past classes) for a private server
 ```
 
 ## Data
