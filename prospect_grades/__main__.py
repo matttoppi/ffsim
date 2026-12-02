@@ -10,8 +10,8 @@ from ffsim.paths import PROJECT_ROOT
 
 import numpy as np
 
-from prospect_grades import (baseline, board, board_view, college, college_sources, experiment, history, history_view,
-                             market, model, pick_range, sources, value_model)
+from prospect_grades import (baseline, board, board_view, college, college_sources, compare_view, experiment, history,
+                             history_view, market, model, pick_range, sources, value_model)
 from prospect_grades.formats import load_formats
 from prospect_grades.labels import build_labels, drafted_sample
 from prospect_grades.paths import OUTPUT_DIR, derived_dir, raw_dir
@@ -19,6 +19,7 @@ from prospect_grades.season_scoring import score_seasons, skill_season_rows
 from prospect_grades.tiers import assign_season_tiers
 
 
+SITE_DIR = Path.home() / ".local" / "share" / "prospect_grades" / "site"
 GATE_FORMAT = "duck_10t_1qb"
 GATE_POSITIONS = ("RB", "WR")
 
@@ -26,7 +27,7 @@ GATE_POSITIONS = ("RB", "WR")
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m prospect_grades")
     parser.add_argument("command", choices=("snapshot", "labels", "baseline", "market-snapshot", "college", "gate", "predraft", "board",
-                                            "history", "experiment"))
+                                            "history", "experiment", "site"))
     parser.add_argument("--as-of", type=date.fromisoformat, default=date.today())
     parser.add_argument("--supplement", type=Path, help="board: CSV with extra prospect fields or ranked prospects")
     parser.add_argument("--freeze", action="store_true", help="board: also write a frozen copy that is never overwritten")
@@ -34,7 +35,11 @@ def main(argv=None):
                         help="experiment: candidate file (default: PG-016 unchanged)")
     parser.add_argument("--stage", choices=experiment.STAGES, default="practice",
                         help="experiment: practice set (2005-2013) or the logged check set (2014-2022)")
+    parser.add_argument("--site-dir", type=Path, default=SITE_DIR, help="site: folder of the private pages")
     args = parser.parse_args(argv)
+    if args.command == "site":
+        run_site(args.as_of, args.site_dir)
+        return
     if args.command == "board":
         run_board(args.as_of, args.supplement, args.freeze)
         return
@@ -264,6 +269,34 @@ def run_board(as_of, supplement_path=None, freeze=False):
         print(f"frozen: {frozen_dir} (board.json sha256 {digest})")
 
 
+def run_site(as_of, site_dir):
+    """Private pages: the board, the class comparison, and past classes, for a private server such as Tailscale."""
+    board_dir = OUTPUT_DIR / "board"
+    document_path = board_dir / f"board_{as_of.isoformat()}.json"
+    past_page = OUTPUT_DIR / "history" / "past_classes.html"
+    if not document_path.exists() or not past_page.exists():
+        raise SystemExit(f"Run `board --as-of {as_of.isoformat()}` and `history` first.")
+    document = json.loads(document_path.read_text())
+    load_current_history()
+    common = derived_dir() / history.COMMON_SCALE_FILE
+    if not common.exists():
+        raise SystemExit("Run `history` again: the common-scale grades are missing.")
+    compare_page = compare_view.render(document, pd.read_parquet(common))
+    (board_dir / f"compare_{as_of.isoformat()}.html").write_text(compare_page)
+    pages = {
+        "board.html": (board_dir / f"board_{as_of.isoformat()}.html").read_text(),
+        "compare.html": compare_page,
+        "past.html": past_page.read_text(),
+        "index.html": compare_view.index_page(document),
+    }
+    site_dir.mkdir(parents=True, exist_ok=True)
+    for name, html in pages.items():
+        staging = site_dir / f".{name}.tmp"
+        staging.write_text(html)
+        staging.replace(site_dir / name)
+    print(f"site: {len(pages)} pages -> {site_dir}")
+
+
 def _input_digests():
     return {name: board.file_digest(derived_dir() / name) for name in ("labels.parquet", "inputs.parquet")}
 
@@ -272,8 +305,10 @@ def run_history(as_of):
     """As-issued league-free grades for past classes, the tier table, and the past-classes page (PG-015)."""
     labels = pd.read_parquet(derived_dir() / "labels.parquet")
     inputs = pd.read_parquet(derived_dir() / "inputs.parquet")
-    graded = value_model.walk_forward(history.value_frame(labels, inputs, as_of))
+    frame = history.value_frame(labels, inputs, as_of)
+    graded = value_model.walk_forward(frame)
     graded.to_parquet(derived_dir() / history.HISTORY_FILE, index=False)
+    history.common_scale_grades(frame).to_parquet(derived_dir() / history.COMMON_SCALE_FILE, index=False)
     (derived_dir() / f"{history.HISTORY_FILE}.json").write_text(json.dumps(_input_digests(), indent=2))
     target = OUTPUT_DIR / "history"
     target.mkdir(parents=True, exist_ok=True)
