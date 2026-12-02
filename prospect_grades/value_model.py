@@ -50,6 +50,9 @@ class ModelSpec:
     profile_penalties: tuple = PROFILE_PENALTIES
     adjustment_cap: float = ADJUSTMENT_CAP
     scale_floor: float = SCALE_FLOOR
+    # College inputs whose position blocks share one coefficient (each block is still standardized within its
+    # position). Empty keeps one coefficient for each position and input (PG-016).
+    shared_profile_columns: tuple = ()
 
     def rank_basis(self, frame):
         return rank_basis(frame, self.rank_cap)
@@ -119,10 +122,18 @@ class ScoutPrior:
 
 
 class ProfileInputs:
-    """Position blocks of standardized profile inputs plus one "no college statistics" flag."""
+    """Position blocks of standardized profile inputs plus one "no college statistics" flag.
 
-    def __init__(self, profile=None):
+    The blocks of a shared column (one for each position that uses it) are added into one column, so the column
+    gets one coefficient for all positions. The blocks do not overlap, because each row has one position.
+    """
+
+    def __init__(self, profile=None, shared=()):
         self.profile = PROFILE if profile is None else profile
+        self.shared = tuple(shared)
+        unused = set(self.shared) - {column for columns in self.profile.values() for column in columns}
+        if unused:
+            raise ValueError(f"shared profile columns {sorted(unused)} are not in the profile")
 
     def fit(self, train):
         self.stats = {}
@@ -138,12 +149,18 @@ class ProfileInputs:
 
     def transform(self, frame):
         blocks = []
+        shared = {column: np.zeros(len(frame)) for column in self.shared}
         for position, columns in self.profile.items():
             mask = frame.position.eq(position).to_numpy()
             for column in columns:
                 median, low, high, mean, scale = self.stats[(position, column)]
                 values = pd.to_numeric(frame[column], errors="coerce").astype(float).fillna(median).clip(low, high)
-                blocks.append(np.where(mask, (values.to_numpy() - mean) / scale, 0.0))
+                block = np.where(mask, (values.to_numpy() - mean) / scale, 0.0)
+                if column in shared:
+                    shared[column] += block
+                else:
+                    blocks.append(block)
+        blocks.extend(shared.values())
         blocks.append(frame.college_athlete_id.isna().to_numpy(dtype=float))
         return np.column_stack(blocks)
 
@@ -197,6 +214,9 @@ class ValueModel:
     def _scout_prior(self):
         return ScoutPrior(self.spec.rank_basis, self.spec.slope_penalty)
 
+    def _profile_inputs(self):
+        return ProfileInputs(self.spec.profile, self.spec.shared_profile_columns)
+
     def fit(self, train, penalty=None):
         spec = self.spec
         self.scout = self._scout_prior().fit(train)
@@ -206,7 +226,7 @@ class ValueModel:
         shared = float(np.quantile(self.scout.predict(train), GRADE_ANCHOR_QUANTILE))
         self.grade_anchors = {p: shared for p in POSITIONS}
         self.penalty = penalty if penalty is not None else self._choose_penalty(train)
-        self.profile = ProfileInputs(spec.profile).fit(train)
+        self.profile = self._profile_inputs().fit(train)
         residual = train.y.to_numpy(dtype=float) - self.scout.predict(train)
         train_anchors = np.array([self.anchors[p] for p in train.position])
         self.weights = _ridge(_scaled_profile(self.profile, train, self.scout.predict(train), train_anchors,
@@ -228,7 +248,7 @@ class ValueModel:
             for held_out in classes:
                 inner, fold = train[train.draft_class.ne(held_out)], train[train.draft_class.eq(held_out)]
                 scout = self._scout_prior().fit(inner)
-                profile = ProfileInputs(spec.profile).fit(inner)
+                profile = self._profile_inputs().fit(inner)
                 inner_anchors = {p: scout.anchor(p) for p in POSITIONS}
                 inner_scout = scout.predict(inner)
                 inner_scaled = _scaled_profile(profile, inner, inner_scout, np.array([inner_anchors[p] for p in inner.position]),
