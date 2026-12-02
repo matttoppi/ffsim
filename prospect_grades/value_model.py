@@ -151,6 +151,9 @@ class ProfileInputs:
     def __init__(self, profile=None, shared=()):
         self.profile = PROFILE if profile is None else profile
         self.shared = tuple(shared)
+        unused = set(self.shared) - {column for columns in self.profile.values() for column in columns}
+        if unused:
+            raise ValueError(f"shared profile columns {sorted(unused)} are not in the profile")
 
     def fit(self, train):
         self.stats = {}

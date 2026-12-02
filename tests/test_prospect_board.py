@@ -330,6 +330,10 @@ class SharedProfileTest(unittest.TestCase):
         np.testing.assert_allclose(pooled[:, len(other)], full[:, age].sum(axis=1))
         np.testing.assert_array_equal(pooled[:, -1], full[:, -1])
 
+    def test_a_shared_column_outside_the_profile_is_refused(self):
+        with self.assertRaises(ValueError):
+            value_model.ProfileInputs(shared=("agee",))
+
 
 class TwoPartModelTest(unittest.TestCase):
     SPEC = value_model.ModelSpec(rank_cap=250, two_part={})
@@ -386,6 +390,9 @@ class TwoPartModelTest(unittest.TestCase):
         graded = value_model.walk_forward(frame, log=lambda _: None, spec=self.SPEC)
         self.assertTrue(graded.expected.notna().all() and graded.scout_p_starter.notna().all())
         self.assertTrue(graded.profile_penalty.str.startswith("two-part").all())
+        practice = experiment.practice_predictions(frame, self.SPEC)
+        self.assertEqual(set(practice.draft_class), set(experiment.PRACTICE_CLASSES))
+        self.assertTrue(practice.expected.notna().all())
 
 
 class ScoutScaleTest(unittest.TestCase):
