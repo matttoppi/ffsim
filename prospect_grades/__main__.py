@@ -1,5 +1,6 @@
 import argparse
 import json
+import subprocess
 from datetime import date
 from pathlib import Path
 
@@ -9,8 +10,8 @@ from ffsim.paths import PROJECT_ROOT
 
 import numpy as np
 
-from prospect_grades import (baseline, board, board_view, college, college_sources, history, history_view, market,
-                             model, pick_range, sources, value_model)
+from prospect_grades import (baseline, board, board_view, college, college_sources, experiment, history, history_view,
+                             market, model, pick_range, sources, value_model)
 from prospect_grades.formats import load_formats
 from prospect_grades.labels import build_labels, drafted_sample
 from prospect_grades.paths import OUTPUT_DIR, derived_dir, raw_dir
@@ -24,13 +25,21 @@ GATE_POSITIONS = ("RB", "WR")
 
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m prospect_grades")
-    parser.add_argument("command", choices=("snapshot", "labels", "baseline", "market-snapshot", "college", "gate", "predraft", "board", "history"))
+    parser.add_argument("command", choices=("snapshot", "labels", "baseline", "market-snapshot", "college", "gate", "predraft", "board",
+                                            "history", "experiment"))
     parser.add_argument("--as-of", type=date.fromisoformat, default=date.today())
     parser.add_argument("--supplement", type=Path, help="board: CSV with extra prospect fields or ranked prospects")
     parser.add_argument("--freeze", action="store_true", help="board: also write a frozen copy that is never overwritten")
+    parser.add_argument("--candidate", type=Path, default=experiment.BASELINE_CANDIDATE,
+                        help="experiment: candidate file (default: PG-016 unchanged)")
+    parser.add_argument("--stage", choices=experiment.STAGES, default="practice",
+                        help="experiment: practice set (2005-2013) or the logged check set (2014-2022)")
     args = parser.parse_args(argv)
     if args.command == "board":
         run_board(args.as_of, args.supplement, args.freeze)
+        return
+    if args.command == "experiment":
+        run_experiment(args.as_of, args.candidate, args.stage)
         return
     {
         "snapshot": run_snapshot,
@@ -276,6 +285,43 @@ def run_history(as_of):
     print(markdown_table(table))
     print(json.dumps(evaluation, indent=2))
     print(f"past classes: {len(graded)} players -> {target / 'past_classes.html'}")
+
+
+def run_experiment(as_of, candidate_path, stage):
+    """Score one candidate against PG-016 and append the result to the experiment log (PG-018)."""
+    labels = pd.read_parquet(derived_dir() / "labels.parquet")
+    inputs = pd.read_parquet(derived_dir() / "inputs.parquet")
+    columns = [column for column in inputs.columns if column not in ("draft_class", "overall_pick", "position", "player_name")]
+    frame = history.value_frame(labels, inputs, as_of, input_columns=columns)
+    candidate = experiment.load_candidate(candidate_path)
+    entry = experiment.run(frame, candidate, stage, _input_digests(), _code_version())
+    metrics = entry["metrics"]
+    rows = [
+        ("Error (RMSE), all positions", metrics["rmse_baseline"], metrics["rmse_candidate"]),
+        ("WR error (RMSE)", metrics["wr_rmse_baseline"], metrics["wr_rmse_candidate"]),
+        ("WR rank correlation", metrics["wr_spearman_baseline"], metrics["wr_spearman_candidate"]),
+        ("WR starter AUC", metrics["wr_starter_auc_baseline"], metrics["wr_starter_auc_candidate"]),
+    ]
+    print(f"{candidate.name}, {stage} set {entry['classes']}, {metrics['players']} players (try {entry['try_number']}"
+          + (f", check {entry['check_number']}" if entry["check_number"] else "") + ")")
+    print(markdown_table(pd.DataFrame(rows, columns=["Measure", "PG-016", candidate.name])))
+    print(f"ESPN rank alone: RMSE {metrics['rmse_scout']}")
+    if not candidate.overrides and candidate.add_features is None:
+        print("This candidate is PG-016 unchanged: these are the reference numbers.")
+        return
+    print(f"Candidate wins {metrics['candidate_wins_share']:.1%} of class resamples and {metrics['classes_won']} of "
+          f"{metrics['classes']} classes. {'Passed' if entry['passed'] else 'Not passed'}"
+          + (" (practice rule: lower error than PG-016)." if stage == "practice"
+             else f" (check rule: wins in {experiment.CHECK_WIN_SHARE:.1%} of resamples or more)."))
+
+
+def _code_version():
+    """Commit of the code, marked "-modified" when files other than the experiment log are changed."""
+    def git(*command):
+        return subprocess.run(["git", *command], cwd=PROJECT_ROOT, capture_output=True, text=True).stdout.strip()
+    log = experiment.LOG_FILE.relative_to(PROJECT_ROOT)
+    changed = git("status", "--porcelain", "--", ".", f":(exclude){log}")
+    return git("rev-parse", "--short", "HEAD") + ("-modified" if changed else "")
 
 
 def load_current_history():

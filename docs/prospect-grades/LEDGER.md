@@ -128,11 +128,25 @@ league-free grade out of 4 with tiers replaced the league-specific grade on
   tier outcomes rise in order: Generational 4 players, 100% starters; Elite
   27, 56%; Upside 69, 32%; Draftable 123, 22%; Avoid 153, 6%; Undraftable
   335, 3%.
+- PG-016 (2026-12-01): the college adjustment is scaled by the scout
+  expectation. Walk-forward 2014-2022 (exploratory): RMSE 0.379 against
+  0.383 (PG-015) and 0.388 (rank alone); better than PG-015 in 99.2% of
+  class resamples. Opponent, team-strength, and conference adjustments were
+  tested and rejected. Three candidates are frozen for the 2023 test.
+- PG-017 (2026-12-01): college targets from play-by-play, ESPN's cardinal
+  grade, and other scout boards were tested or researched; none beats
+  PG-016. College route data has no free source and no history before the
+  2014 season.
 - Against Broadly's published grades (after the draft): starter AUC RB 0.863
   ours against 0.876 his; WR 0.755 against 0.853 (the actual pick alone:
   0.793). WR is the weakest position of the model.
 - Tests: `tests/test_prospect_grades.py` (28) and `tests/test_prospect_board.py`
-  (29) pass; 125 in the suite.
+  (36) pass; 132 in the suite.
+- PG-018 (2026-12-01): experiment command for model changes, with a
+  practice set (2005-2013, any number of tries), a logged check set
+  (2014-2022, 97.5% rule, only after a passed practice run), and a committed
+  log of every try. Reference on the practice set: RMSE 0.351 for PG-016,
+  0.352 for the rank alone.
 
 ## Next step
 
@@ -143,7 +157,8 @@ board shortly before the 2027 draft (late April) and record the hash here.
 After 15 February 2027: run `snapshot`, `labels`, `college`, and `history`
 again, then score the PG-015 prospective test on the 2023 class once and
 record it here (if the grade model's squared error is higher than the scout
-prior's, the headline becomes the scout prior). Then freeze the board.
+prior's, the headline becomes the scout prior). Score the three frozen PG-016
+candidates the same way. Then freeze the board.
 Then Phase 3: the post-draft update against the frozen board.
 
 ## Open items

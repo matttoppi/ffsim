@@ -18,7 +18,7 @@ FIRST_TEST_CLASS = 2014
 INPUT_COLUMNS = ["espn_pre_draft_ranking", "college_athlete_id", *value_model.PROFILE_COLUMNS]
 
 
-def value_frame(labels, inputs, as_of, first_season=2005):
+def value_frame(labels, inputs, as_of, first_season=2005, input_columns=INPUT_COLUMNS):
     """One row per drafted QB/RB/WR/TE: league-free outcome and pre-draft inputs."""
     picks = labels.drop_duplicates(["draft_class", "overall_pick"])
     stats = value_target.load_season_stats(range(first_season, sources.current_season(as_of) + 1))
@@ -26,7 +26,7 @@ def value_frame(labels, inputs, as_of, first_season=2005):
                                             value_target.season_values(stats), as_of)
     frame = picks[["draft_class", "overall_pick", "position", "player_name"]].merge(
         outcomes, on=["draft_class", "overall_pick"], validate="1:1").merge(
-        inputs[["draft_class", "overall_pick", *INPUT_COLUMNS]], on=["draft_class", "overall_pick"],
+        inputs[["draft_class", "overall_pick", *input_columns]], on=["draft_class", "overall_pick"],
         how="left", validate="1:1")
     return frame[frame.position.isin(value_target.POSITIONS)].reset_index(drop=True)
 

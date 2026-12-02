@@ -578,3 +578,124 @@ classes are therefore not a clean test of this specification.
   grades: RB 0.67, WR 0.78. Starter AUC on mature classes: RB ours 0.863,
   actual pick 0.853, Broadly 0.876; WR ours 0.755, actual pick 0.793,
   Broadly 0.853. The WR gap is the largest known weakness of the model.
+
+## PG-016 College adjustment scaled by rank; candidates frozen for the 2023 test (2026-12-01)
+
+A second council review (Claude Fable 5.2, GPT-6.2 Astra, Gemini 4 Neon)
+looked for better methods, with Broadly's published RB and WR grades and
+online research, after the owner asked for grades built on football data
+and adjusted for the level of competition.
+
+- Change: the college adjustment is scaled by the scout expectation. Each
+  row of the standardized college inputs is multiplied by
+  `0.15 + 0.85 * clip(scout / A_pos, 0, 1)` when the penalty is chosen, when
+  the ridge is fit, and when a prospect is graded. Reason, found on classes
+  2005-2013 before any test (Gemini): for WRs ranked in the top 32, college
+  production correlates +0.50 with the outcome and the outcome spread is
+  0.59; for WRs ranked 201 or worse, +0.02 and 0.19. One shared weight let
+  late-round zeros flatten the effect for top prospects.
+- Walk-forward 2014-2022 (exploratory; these classes have now been used for
+  many tries): RMSE 0.379 against 0.383 for PG-015 and 0.388 for the rank
+  alone; better than PG-015 in 99.2% of class resamples and 7 of 9 classes.
+  Reproduced independently. Mature tier outcomes stay in order
+  (Generational 5 players, 100% starters; Elite 31, 45%; Upside 70, 36%;
+  Draftable 111, 21%; Avoid 174, 6%; Undraftable 320, 3%).
+- Rejected (no gain on 2014-2022 in three independent tests): opponent
+  adjustment of production by SP+ defense (40-58% of resamples), team SP+
+  offense as an input (0-1%), a power-conference flag (45%), production by
+  age 20, final-season touchdowns. Level of competition is already priced by
+  the scouts' rank, and share-of-team inputs partly cancel it. The SP+ and
+  SRS files stay cached for later use.
+- WR gap to Broadly. On WRs taken in picks 1-64 the model beats the actual
+  pick (AUC 0.73 against 0.64) and Broadly reaches 0.81; on later picks the
+  pick itself carries the information (0.88). Broadly grades after the draft.
+  No tested college input closes the rest of the gap; film or route data
+  (not available) may.
+- Frozen candidates for the prospective test (decided now, scored once with
+  the 2023 class after 15 February 2027, each against PG-016, adopted only
+  with lower squared error on the new classes and, for a WR input, lower WR
+  error):
+  1. WR early declare: 1 when the draft class minus the first season with a
+     box-score line is 3 or less.
+  2. WR opponent-adjusted, age-adjusted dominator (`age_opp_dom`, Gemini's
+     definition in its council reply of 2026-12-01).
+  3. ESPN rank cap raised from 100 to 250.
+- Rule for later ideas: screen on classes 2005-2013 first and require the
+  same sign; fix the list before scoring; require a class-resample win
+  share of 97.5% or more on retrospective tests.
+- Outcomes so far: for careers with fewer than four complete seasons the
+  past-classes page shows the tier so far ("elite so far (2 of 4)"); with
+  one season it is that season's tier. Only complete careers train the
+  model or count in tier results.
+
+## PG-017 Route data, target data, and more scouting grades: not adopted (2026-12-01)
+
+The owner asked for route data and more scouting grades to improve WR
+grades. A third council review (Claude Fable 5.2, GPT-6.2 Astra, Gemini 4
+Neon) researched sources and tested candidates: screened on classes
+2005-2013 first, then one fixed list scored on 2014-2022.
+
+- College targets (ESPN play-by-play, sportsdataverse, CC BY 4.0, reduced
+  to receiver-game rows in `derived/college_targets/`): target share, yards
+  per target, EPA per target, third-down and red-zone target share. Several
+  passed the 2005-2013 screen, then lost to PG-016 in 7 or 8 of 9 classes
+  (0-2% of class resamples). The data also drifts: the receiver is named
+  on 53-95% of incomplete passes by season, and in 2024 only 22% of team
+  games name half of them.
+- Route data (yards per route run): no free or licence-clean college
+  source. PFF (PFF+ Annual $99.99, Pro $199.99 with an API) charts college
+  games from the 2014 season, so classes before 2015 have no routes and the
+  walk-forward cannot be trained on it yet; its terms allow a private model
+  only during an active subscription and restrict retention. SIS DataHub
+  costs $999.99 a year. In the one published side-by-side (Fantasy Life,
+  in-sample), yards per route run correlates 0.35 with NFL points per game
+  and yards per team pass attempt, already an input, 0.36. Not adopted.
+- Scouting grades: ESPN `preDraftGrade` is the rank on another scale
+  (within-class Spearman 0.998 or more) and its top values drift down over
+  time; no gain in any form (best 47% of resamples). NFL.com grades,
+  consensus boards (Arif Hasan, NFL Mock Draft Database, Grinding the Mocks,
+  Jack Lichtenstein), and the PFF board have no history before 2014-2019
+  and no open reuse licence, so they cannot be trained or tested
+  walk-forward. A second board correlates about 0.82 with ESPN and does not
+  supply film-level information. Weighting scouts more is not supported:
+  the model already learns the balance.
+- Later use: a dated consensus board can replace the single ESPN rank as
+  the 2027+ board rank once a dated history exists; PFF yards per route run
+  can be shown as a descriptive sub-grade from the owner's own exports.
+- PG-016 and its three frozen candidates stay unchanged.
+
+## PG-018 Experiment protocol for model changes (2026-12-01)
+
+The owner wants to improve the model step by step against a score that can
+be checked. Repeated tries on one set of classes fit its luck, so each set
+has one job:
+
+- Practice set, classes 2005-2013 (722 players): any number of tries. Each
+  class is graded by a model fit on the other eight practice classes. A
+  candidate passes when its error is lower than PG-016's (the same-sign rule
+  of PG-016). These classes have fewer ESPN ranks (42-90% by class), so the
+  practice score is noisier than the check score.
+- Check set, classes 2014-2022: as-issued walk-forward, as in PG-015. The
+  command refuses a candidate that has no passed practice run with the same
+  file and the same labels and inputs. A candidate passes with a paired
+  class-resample win share of 97.5% or more against PG-016 (2,000
+  resamples, seed 2027). Passing the check does not change the grade: an
+  adoption is a new decision record.
+- Final test, classes 2023 and later: never scored by the command. The
+  PG-015 prospective test and the three frozen PG-016 candidates are scored
+  as the ledger says.
+- Main score: squared error on the outcome value `y` (RMSE shown). WR error,
+  WR rank correlation, and WR starter AUC are shown but do not decide.
+- Every run appends one line to `docs/prospect-grades/experiment_log.jsonl`
+  (time, stage, candidate file hash, changed settings, code commit, data
+  hashes, scores, try number, check number). The log holds no player names
+  and is committed, so the number of tries is always known.
+- Candidates are Python files in `prospect_grades/candidates/`: `SPEC` sets
+  fields of `value_model.ModelSpec` (defaults are PG-016), and an optional
+  `add_features(frame)` adds inputs without seeing the outcome.
+- Command: `python -m prospect_grades experiment --candidate <file>
+  [--stage check]`. The default candidate is PG-016 unchanged (the reference
+  numbers).
+- `ModelSpec` refactor: the as-issued grades of all 1,034 past players are
+  unchanged (largest difference 0.0).
+

@@ -67,6 +67,7 @@ def player_outcomes(picks, values, as_of):
             "overall_pick": pick.overall_pick,
             "y": float(np.mean(best_two[:2])),
             "outcome_tier": TIERS[tiers[1]] if len(tiers) > 1 else "none",
+            "best_tier": TIERS[tiers[0]] if tiers else "none",
             "seasons_complete": len(complete),
             "censored": not class_mature(pick.draft_class, as_of),
         })

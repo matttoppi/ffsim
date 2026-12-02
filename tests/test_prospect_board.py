@@ -11,7 +11,8 @@ from unittest import mock
 import numpy as np
 import pandas as pd
 
-from prospect_grades import board, board_view, history, history_view, market, pick_range, value_model, value_target
+from prospect_grades import (board, board_view, experiment, history, history_view, market, pick_range, value_model,
+                             value_target)
 from prospect_grades.pick_range import LAST_PICK, PickDistribution, PickRangeModel
 
 
@@ -312,6 +313,24 @@ class ValueModelTest(unittest.TestCase):
         self.assertEqual(int(graded.draft_class.min()), first)
 
 
+class ScoutScaleTest(unittest.TestCase):
+    def test_college_weight_grows_with_the_scout_expectation_and_is_bounded(self):
+        scale = value_model.scout_scale([-0.1, 0.0, 0.5, 1.0, 2.0], np.ones(5))
+        np.testing.assert_allclose(scale, [0.15, 0.15, 0.575, 1.0, 1.0])
+
+
+class OutcomeLabelTest(unittest.TestCase):
+    def label(self, **row):
+        defaults = {"censored": True, "seasons_complete": 2, "outcome_tier": "starter", "best_tier": "elite"}
+        return history_view.outcome_label(pd.Series({**defaults, **row}))
+
+    def test_incomplete_careers_show_the_tier_so_far(self):
+        self.assertEqual(self.label(), "starter so far (2 of 4)")
+        self.assertEqual(self.label(seasons_complete=1, outcome_tier="none"), "elite so far (1 of 4)")
+        self.assertEqual(self.label(seasons_complete=0), "pending")
+        self.assertEqual(self.label(censored=False, seasons_complete=4), "starter")
+
+
 class HistoryTest(unittest.TestCase):
     def test_tier_table_uses_mature_classes_only(self):
         graded = pd.DataFrame({
@@ -395,6 +414,74 @@ class FreezeTest(unittest.TestCase):
         self.assertFalse(os.access(target / "board.json", os.W_OK))
         with self.assertRaises(SystemExit):
             board.freeze(self.document, html, date(2027, 4, 20))
+
+
+class ExperimentTest(unittest.TestCase):
+    DATA = {"labels.parquet": "a", "inputs.parquet": "b"}
+
+    def setUp(self):
+        self.folder = tempfile.TemporaryDirectory()
+        self.root = Path(self.folder.name)
+        self.log = self.root / "log.jsonl"
+        self.frame = synthetic_value_frame(classes=range(2005, 2023), censored_from=2030)
+
+    def tearDown(self):
+        self.folder.cleanup()
+
+    def candidate(self, text, name="candidate"):
+        path = self.root / f"{name}.py"
+        path.write_text(text)
+        return experiment.load_candidate(path)
+
+    def test_default_spec_keeps_the_pg016_rank_basis(self):
+        frame = pd.DataFrame({"espn_pre_draft_ranking": [1.0, 40.0, 100.0, 180.0, None]})
+        b1, b2, outside = value_model.DEFAULT_SPEC.rank_basis(frame)
+        capped = np.array([1.0, 40.0, 100.0, 100.0, 100.0])
+        np.testing.assert_allclose(b1, np.log(105 / (capped + 5)))
+        np.testing.assert_allclose(b2, np.maximum(0, np.log(35 / (capped + 5))))
+        np.testing.assert_array_equal(outside, [0, 0, 0, 1, 1])
+
+    def test_practice_set_never_uses_check_or_later_classes(self):
+        before = experiment.practice_predictions(self.frame, value_model.DEFAULT_SPEC)
+        changed = self.frame.copy()
+        later = changed.draft_class.ge(experiment.CHECK_CLASSES[0])
+        changed.loc[later, "y"] = 0.0
+        changed.loc[later, "outcome_tier"] = "none"
+        after = experiment.practice_predictions(changed, value_model.DEFAULT_SPEC)
+        self.assertEqual(set(before.draft_class), set(experiment.PRACTICE_CLASSES))
+        np.testing.assert_allclose(before.expected, after.expected)
+
+    def test_unknown_spec_field_is_refused(self):
+        with self.assertRaises(SystemExit):
+            self.candidate("SPEC = {'rank_capp': 250}")
+
+    def test_add_features_does_not_see_the_outcome_and_feeds_the_profile(self):
+        candidate = self.candidate(
+            "SPEC = {'profile': {'QB': ['rush_yards_per_game'], 'RB': ['rec_yards_share'], 'WR': ['share_copy'],"
+            " 'TE': ['rec_yards_per_team_pass']}}\n"
+            "def add_features(frame):\n"
+            "    assert 'y' not in frame and 'outcome_tier' not in frame\n"
+            "    return frame.assign(share_copy=frame.rec_yards_share)\n")
+        featured = experiment.candidate_frame(self.frame, candidate)
+        self.assertIn("share_copy", featured)
+        self.assertTrue(featured.y.equals(self.frame.y))
+        predicted = experiment.practice_predictions(featured, candidate.spec)
+        self.assertEqual(len(predicted), int(self.frame.draft_class.isin(experiment.PRACTICE_CLASSES).sum()))
+
+    def test_check_needs_a_passed_practice_run_and_every_try_is_logged(self):
+        candidate = self.candidate("SPEC = {'scale_floor': 1.0, 'adjustment_cap': 0.6}")
+        with self.assertRaises(SystemExit):
+            experiment.run(self.frame, candidate, "check", self.DATA, "test", self.log)
+        practice = experiment.run(self.frame, candidate, "practice", self.DATA, "test", self.log)
+        self.assertTrue(practice["passed"])
+        self.assertLess(practice["metrics"]["rmse_candidate"], practice["metrics"]["rmse_baseline"])
+        with self.assertRaises(SystemExit):
+            experiment.run(self.frame, candidate, "check", {"labels.parquet": "changed", "inputs.parquet": "b"}, "test",
+                           self.log)
+        check = experiment.run(self.frame, candidate, "check", self.DATA, "test", self.log)
+        self.assertEqual((check["try_number"], check["check_number"], check["classes"]), (2, 1, "2014-2022"))
+        self.assertEqual([entry["stage"] for entry in experiment.read_log(self.log)], ["practice", "check"])
+
 
 if __name__ == "__main__":
     unittest.main()
