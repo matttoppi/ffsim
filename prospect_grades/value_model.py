@@ -4,6 +4,8 @@ Scout prior (ESPN rank, monotone) + capped, penalized college adjustment ->
 expected position-relative value `E` -> grade out of 4 and tier chances.
 """
 
+from dataclasses import dataclass, field
+
 import numpy as np
 import pandas as pd
 from scipy.optimize import lsq_linear, minimize
@@ -35,11 +37,32 @@ GRADE_TIERS = (
 )
 
 
-def rank_basis(frame):
+SCALE_FLOOR = 0.15  # PG-016: weight of the college adjustment for the lowest-ranked prospects
+
+
+@dataclass(frozen=True)
+class ModelSpec:
+    """Settings of the grade model. The defaults are PG-016; an experiment candidate overrides some of them."""
+
+    profile: dict = field(default_factory=lambda: {position: list(columns) for position, columns in PROFILE.items()})
+    rank_cap: int = RANK_CAP
+    slope_penalty: float = SLOPE_PENALTY
+    profile_penalties: tuple = PROFILE_PENALTIES
+    adjustment_cap: float = ADJUSTMENT_CAP
+    scale_floor: float = SCALE_FLOOR
+
+    def rank_basis(self, frame):
+        return rank_basis(frame, self.rank_cap)
+
+
+DEFAULT_SPEC = ModelSpec()
+
+
+def rank_basis(frame, cap=RANK_CAP):
     rank = pd.to_numeric(frame.espn_pre_draft_ranking, errors="coerce").astype(float)
-    outside = (rank.isna() | (rank > RANK_CAP)).to_numpy(dtype=float)
-    capped = rank.where(outside == 0, RANK_CAP).clip(1, RANK_CAP).to_numpy()
-    return np.log(105 / (capped + 5)), np.maximum(0, np.log(35 / (capped + 5))), outside
+    outside = (rank.isna() | (rank > cap)).to_numpy(dtype=float)
+    capped = rank.where(outside == 0, cap).clip(1, cap).to_numpy()
+    return np.log((cap + 5) / (capped + 5)), np.maximum(0, np.log(35 / (capped + 5))), outside
 
 
 def pick_basis(frame):
@@ -58,8 +81,9 @@ def grade_tier(grade):
 class ScoutPrior:
     """y ~ position intercept + non-negative per-position slopes (pulled to pooled) on a monotone basis."""
 
-    def __init__(self, basis=rank_basis):
+    def __init__(self, basis=rank_basis, slope_penalty=SLOPE_PENALTY):
         self.basis = basis
+        self.slope_penalty = slope_penalty
 
     def _columns(self, frame, pooled):
         b1, b2, outside = self.basis(frame)
@@ -74,7 +98,7 @@ class ScoutPrior:
         pooled = lsq_linear(self._columns(train, True), y,
                             bounds=([-np.inf] * n + [0, 0, -np.inf], [np.inf] * (n + 3))).x
         design = self._columns(train, False)
-        weight = np.sqrt(SLOPE_PENALTY)
+        weight = np.sqrt(self.slope_penalty)
         penalty_rows = np.zeros((2 * n, design.shape[1]))
         targets = np.zeros(2 * n)
         for index in range(2 * n):
@@ -97,9 +121,12 @@ class ScoutPrior:
 class ProfileInputs:
     """Position blocks of standardized profile inputs plus one "no college statistics" flag."""
 
+    def __init__(self, profile=None):
+        self.profile = PROFILE if profile is None else profile
+
     def fit(self, train):
         self.stats = {}
-        for position, columns in PROFILE.items():
+        for position, columns in self.profile.items():
             group = train[train.position.eq(position)]
             for column in columns:
                 values = pd.to_numeric(group[column], errors="coerce").astype(float)
@@ -111,7 +138,7 @@ class ProfileInputs:
 
     def transform(self, frame):
         blocks = []
-        for position, columns in PROFILE.items():
+        for position, columns in self.profile.items():
             mask = frame.position.eq(position).to_numpy()
             for column in columns:
                 median, low, high, mean, scale = self.stats[(position, column)]
@@ -121,16 +148,13 @@ class ProfileInputs:
         return np.column_stack(blocks)
 
 
-SCALE_FLOOR = 0.15  # PG-016: weight of the college adjustment for the lowest-ranked prospects
-
-
-def scout_scale(scout, anchors):
+def scout_scale(scout, anchors, floor=SCALE_FLOOR):
     """PG-016: the college adjustment grows with the scout expectation (more for highly ranked prospects)."""
-    return SCALE_FLOOR + (1 - SCALE_FLOOR) * np.clip(np.asarray(scout, dtype=float) / anchors, 0, 1)
+    return floor + (1 - floor) * np.clip(np.asarray(scout, dtype=float) / anchors, 0, 1)
 
 
-def _scaled_profile(profile, frame, scout, anchors):
-    return profile.transform(frame) * scout_scale(scout, anchors)[:, None]
+def _scaled_profile(profile, frame, scout, anchors, floor=SCALE_FLOOR):
+    return profile.transform(frame) * scout_scale(scout, anchors, floor)[:, None]
 
 
 def _ridge(features, target, penalty):
@@ -167,44 +191,53 @@ class TierLink:
 
 
 class ValueModel:
+    def __init__(self, spec=DEFAULT_SPEC):
+        self.spec = spec
+
+    def _scout_prior(self):
+        return ScoutPrior(self.spec.rank_basis, self.spec.slope_penalty)
+
     def fit(self, train, penalty=None):
-        self.scout = ScoutPrior().fit(train)
+        spec = self.spec
+        self.scout = self._scout_prior().fit(train)
         self.anchors = {p: self.scout.anchor(p) for p in POSITIONS}
         # `y` is already measured against each position's own elite line, so one anchor gives a tier the same
         # meaning at every position (a per-position anchor graded top TEs above their record).
         shared = float(np.quantile(self.scout.predict(train), GRADE_ANCHOR_QUANTILE))
         self.grade_anchors = {p: shared for p in POSITIONS}
         self.penalty = penalty if penalty is not None else self._choose_penalty(train)
-        self.profile = ProfileInputs().fit(train)
+        self.profile = ProfileInputs(spec.profile).fit(train)
         residual = train.y.to_numpy(dtype=float) - self.scout.predict(train)
         train_anchors = np.array([self.anchors[p] for p in train.position])
-        self.weights = _ridge(_scaled_profile(self.profile, train, self.scout.predict(train), train_anchors),
-                              residual, self.penalty)
+        self.weights = _ridge(_scaled_profile(self.profile, train, self.scout.predict(train), train_anchors,
+                                              spec.scale_floor), residual, self.penalty)
         fitted = self._expected(train)
         self.link = TierLink().fit(fitted["expected"], train.outcome_tier)
         self.scout_link = TierLink().fit(np.maximum(fitted["scout"], 0), train.outcome_tier)
-        self.capital = ScoutPrior(pick_basis).fit(train)
+        self.capital = ScoutPrior(pick_basis, spec.slope_penalty).fit(train)
         classes = sorted(train.draft_class.unique())
         self.identifier = f"value_pg016:classes_{classes[0]}-{classes[-1]}"
         return self
 
     def _choose_penalty(self, train):
+        spec = self.spec
         scores = {}
         classes = sorted(train.draft_class.unique())
-        for penalty in PROFILE_PENALTIES:
+        for penalty in spec.profile_penalties:
             errors = []
             for held_out in classes:
                 inner, fold = train[train.draft_class.ne(held_out)], train[train.draft_class.eq(held_out)]
-                scout = ScoutPrior().fit(inner)
-                profile = ProfileInputs().fit(inner)
+                scout = self._scout_prior().fit(inner)
+                profile = ProfileInputs(spec.profile).fit(inner)
                 inner_anchors = {p: scout.anchor(p) for p in POSITIONS}
                 inner_scout = scout.predict(inner)
-                weights = _ridge(_scaled_profile(profile, inner, inner_scout, np.array([inner_anchors[p] for p in inner.position])),
-                                 inner.y.to_numpy(dtype=float) - inner_scout, penalty)
+                inner_scaled = _scaled_profile(profile, inner, inner_scout, np.array([inner_anchors[p] for p in inner.position]),
+                                               spec.scale_floor)
+                weights = _ridge(inner_scaled, inner.y.to_numpy(dtype=float) - inner_scout, penalty)
                 anchors = np.array([inner_anchors[p] for p in fold.position])
                 fold_scout = scout.predict(fold)
-                adjustment = np.clip(_scaled_profile(profile, fold, fold_scout, anchors) @ weights,
-                                     -ADJUSTMENT_CAP * anchors, ADJUSTMENT_CAP * anchors)
+                adjustment = np.clip(_scaled_profile(profile, fold, fold_scout, anchors, spec.scale_floor) @ weights,
+                                     -spec.adjustment_cap * anchors, spec.adjustment_cap * anchors)
                 errors.append((np.maximum(fold_scout + adjustment, 0) - fold.y.to_numpy(dtype=float)) ** 2)
             scores[penalty] = float(np.mean(np.concatenate(errors)))
         return min(scores, key=scores.get)
@@ -212,8 +245,9 @@ class ValueModel:
     def _expected(self, frame):
         scout = self.scout.predict(frame)
         anchors = np.array([self.anchors[p] for p in frame.position])
-        adjustment = np.clip(_scaled_profile(self.profile, frame, scout, anchors) @ self.weights, -ADJUSTMENT_CAP * anchors,
-                             ADJUSTMENT_CAP * anchors)
+        cap = self.spec.adjustment_cap
+        adjustment = np.clip(_scaled_profile(self.profile, frame, scout, anchors, self.spec.scale_floor) @ self.weights,
+                             -cap * anchors, cap * anchors)
         return {"scout": scout, "adjustment": adjustment, "expected": np.maximum(scout + adjustment, 0),
                 "anchor": np.array([self.grade_anchors[p] for p in frame.position])}
 
@@ -239,18 +273,18 @@ class ValueModel:
         return grade_value(self.capital.predict(frame), self.grade_anchors[position])
 
 
-def walk_forward(frame, first_class=None, log=print):
+def walk_forward(frame, first_class=None, log=print, spec=DEFAULT_SPEC, last_class=None):
     """As-issued predictions: each class from mature classes known before its draft (PG-007)."""
     mature = frame[~frame.censored]
     mature_classes = set(mature.draft_class)
     rows = []
     for target in sorted(frame.draft_class.unique()):
-        if first_class and target < first_class:
+        if (first_class and target < first_class) or (last_class and target > last_class):
             continue
         classes = training_classes(target, mature_classes)
         if len(classes) < MIN_TRAINING_CLASSES:
             continue
-        fitted = ValueModel().fit(mature[mature.draft_class.isin(classes)])
+        fitted = ValueModel(spec).fit(mature[mature.draft_class.isin(classes)])
         test = frame[frame.draft_class.eq(target)]
         predicted = fitted.predict(test)
         scout_chances = fitted.scout_link.chances(np.maximum(predicted.scout_value, 0))

@@ -141,7 +141,12 @@ league-free grade out of 4 with tiers replaced the league-specific grade on
   ours against 0.876 his; WR 0.755 against 0.853 (the actual pick alone:
   0.793). WR is the weakest position of the model.
 - Tests: `tests/test_prospect_grades.py` (28) and `tests/test_prospect_board.py`
-  (31) pass; 127 in the suite.
+  (36) pass; 132 in the suite.
+- PG-018 (2026-12-01): experiment command for model changes, with a
+  practice set (2005-2013, any number of tries), a logged check set
+  (2014-2022, 97.5% rule, only after a passed practice run), and a committed
+  log of every try. Reference on the practice set: RMSE 0.351 for PG-016,
+  0.352 for the rank alone.
 
 ## Next step
 

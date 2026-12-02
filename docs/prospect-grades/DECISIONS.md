@@ -663,3 +663,39 @@ Neon) researched sources and tested candidates: screened on classes
   the 2027+ board rank once a dated history exists; PFF yards per route run
   can be shown as a descriptive sub-grade from the owner's own exports.
 - PG-016 and its three frozen candidates stay unchanged.
+
+## PG-018 Experiment protocol for model changes (2026-12-01)
+
+The owner wants to improve the model step by step against a score that can
+be checked. Repeated tries on one set of classes fit its luck, so each set
+has one job:
+
+- Practice set, classes 2005-2013 (722 players): any number of tries. Each
+  class is graded by a model fit on the other eight practice classes. A
+  candidate passes when its error is lower than PG-016's (the same-sign rule
+  of PG-016). These classes have fewer ESPN ranks (42-90% by class), so the
+  practice score is noisier than the check score.
+- Check set, classes 2014-2022: as-issued walk-forward, as in PG-015. The
+  command refuses a candidate that has no passed practice run with the same
+  file and the same labels and inputs. A candidate passes with a paired
+  class-resample win share of 97.5% or more against PG-016 (2,000
+  resamples, seed 2027). Passing the check does not change the grade: an
+  adoption is a new decision record.
+- Final test, classes 2023 and later: never scored by the command. The
+  PG-015 prospective test and the three frozen PG-016 candidates are scored
+  as the ledger says.
+- Main score: squared error on the outcome value `y` (RMSE shown). WR error,
+  WR rank correlation, and WR starter AUC are shown but do not decide.
+- Every run appends one line to `docs/prospect-grades/experiment_log.jsonl`
+  (time, stage, candidate file hash, changed settings, code commit, data
+  hashes, scores, try number, check number). The log holds no player names
+  and is committed, so the number of tries is always known.
+- Candidates are Python files in `prospect_grades/candidates/`: `SPEC` sets
+  fields of `value_model.ModelSpec` (defaults are PG-016), and an optional
+  `add_features(frame)` adds inputs without seeing the outcome.
+- Command: `python -m prospect_grades experiment --candidate <file>
+  [--stage check]`. The default candidate is PG-016 unchanged (the reference
+  numbers).
+- `ModelSpec` refactor: the as-issued grades of all 1,034 past players are
+  unchanged (largest difference 0.0).
+

@@ -55,6 +55,7 @@ python -m prospect_grades labels     # score seasons and build outcome labels
 python -m prospect_grades baseline   # walk-forward draft-capital baseline and report
 python -m prospect_grades market-snapshot   # dated market and ESPN prospect snapshots
 python -m prospect_grades history    # as-issued league-free past grades and the past-classes page
+python -m prospect_grades experiment --candidate prospect_grades/candidates/<file>.py [--stage check]   # score a model change (PG-018)
 python -m prospect_grades board --as-of 2026-12-01 [--supplement extra.csv] [--freeze]
 ```
 
