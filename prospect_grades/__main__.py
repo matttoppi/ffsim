@@ -311,8 +311,9 @@ def run_experiment(as_of, candidate_path, stage):
         return
     print(f"Candidate wins {metrics['candidate_wins_share']:.1%} of class resamples and {metrics['classes_won']} of "
           f"{metrics['classes']} classes. {'Passed' if entry['passed'] else 'Not passed'}"
-          + (" (practice rule: lower error than PG-016)." if stage == "practice"
-             else f" (check rule: wins in {experiment.CHECK_WIN_SHARE:.1%} of resamples or more)."))
+          f" (rule: wins in {entry['win_share_needed']:.1%} of resamples or more).")
+    if stage == "check":
+        print(f"Checks used: {entry['check_number']} of {experiment.CHECK_BUDGET}.")
 
 
 def _code_version():

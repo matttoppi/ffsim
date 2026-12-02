@@ -699,3 +699,25 @@ has one job:
 - `ModelSpec` refactor: the as-issued grades of all 1,034 past players are
   unchanged (largest difference 0.0).
 
+PG-018 amendment (2026-12-01, before any automated search): three rules
+make the command safe for a loop that tries many candidates.
+
+- The actual NFL pick is known only after the draft, so a candidate cannot
+  use it: a profile that names `overall_pick` (or an outcome column) is
+  refused, and `add_features` gets the rows without `overall_pick`,
+  `player_name`, and the outcome, in a shuffled order (the stored order
+  follows the pick).
+- Check budget: classes 2014-2022 allow five checks in all, including the
+  rank-cap-250 check already logged. Each check needs a win share of 99.5%
+  (0.025 split over five checks), so the chance that any change without a
+  real gain passes stays at 2.5% or less. When the budget is used, the
+  command refuses more checks. Only a new decision record that adds newly
+  mature classes can open a new check set.
+- Practice rule: lower error than PG-016 and a win share of 80% or more on
+  the practice classes. Under the first rule (lower error only), about half
+  of the changes with no real gain passed. A practice run logged under the
+  first rule does not open a check.
+- A loop that climbs on the practice set makes its own practice score too
+  high. Only the check result counts, so a loop sends one final candidate
+  to a check, not each step.
+

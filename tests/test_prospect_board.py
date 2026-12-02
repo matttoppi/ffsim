@@ -455,16 +455,40 @@ class ExperimentTest(unittest.TestCase):
         with self.assertRaises(SystemExit):
             self.candidate("SPEC = {'rank_capp': 250}")
 
+    def test_a_profile_with_the_actual_pick_is_refused(self):
+        with self.assertRaises(SystemExit):
+            self.candidate("SPEC = {'profile': {'QB': ['age'], 'RB': ['age'], 'WR': ['overall_pick'], 'TE': ['age']}}")
+
+    def test_add_features_gets_shuffled_rows(self):
+        seen = {}
+        def record(frame):
+            seen["rank"] = frame.espn_pre_draft_ranking.to_numpy()
+            return frame
+        candidate = experiment.Candidate("record", value_model.DEFAULT_SPEC, {}, record, "digest")
+        experiment.candidate_frame(self.frame, candidate)
+        self.assertFalse(np.array_equal(seen["rank"], self.frame.espn_pre_draft_ranking.to_numpy()))
+
+    def test_checks_stop_when_the_budget_is_used(self):
+        candidate = self.candidate("SPEC = {'scale_floor': 1.0}")
+        with self.log.open("w") as handle:
+            for _ in range(experiment.CHECK_BUDGET):
+                handle.write('{"stage": "check", "passed": false}\n')
+        with self.assertRaises(SystemExit) as refused:
+            experiment.run(self.frame, candidate, "check", self.DATA, "test", self.log)
+        self.assertIn("checks", str(refused.exception))
+
     def test_add_features_does_not_see_the_outcome_and_feeds_the_profile(self):
         candidate = self.candidate(
             "SPEC = {'profile': {'QB': ['rush_yards_per_game'], 'RB': ['rec_yards_share'], 'WR': ['share_copy'],"
             " 'TE': ['rec_yards_per_team_pass']}}\n"
             "def add_features(frame):\n"
-            "    assert 'y' not in frame and 'outcome_tier' not in frame\n"
+            "    assert not {'y', 'outcome_tier', 'overall_pick', 'player_name'} & set(frame.columns)\n"
             "    return frame.assign(share_copy=frame.rec_yards_share)\n")
         featured = experiment.candidate_frame(self.frame, candidate)
         self.assertIn("share_copy", featured)
         self.assertTrue(featured.y.equals(self.frame.y))
+        self.assertTrue(featured.overall_pick.equals(self.frame.overall_pick))
+        np.testing.assert_array_equal(featured.share_copy, self.frame.rec_yards_share)
         predicted = experiment.practice_predictions(featured, candidate.spec)
         self.assertEqual(len(predicted), int(self.frame.draft_class.isin(experiment.PRACTICE_CLASSES).sum()))
 
@@ -474,12 +498,13 @@ class ExperimentTest(unittest.TestCase):
             experiment.run(self.frame, candidate, "check", self.DATA, "test", self.log)
         practice = experiment.run(self.frame, candidate, "practice", self.DATA, "test", self.log)
         self.assertTrue(practice["passed"])
-        self.assertLess(practice["metrics"]["rmse_candidate"], practice["metrics"]["rmse_baseline"])
+        self.assertGreaterEqual(practice["metrics"]["candidate_wins_share"], experiment.PRACTICE_WIN_SHARE)
         with self.assertRaises(SystemExit):
             experiment.run(self.frame, candidate, "check", {"labels.parquet": "changed", "inputs.parquet": "b"}, "test",
                            self.log)
         check = experiment.run(self.frame, candidate, "check", self.DATA, "test", self.log)
         self.assertEqual((check["try_number"], check["check_number"], check["classes"]), (2, 1, "2014-2022"))
+        self.assertEqual(check["win_share_needed"], experiment.CHECK_WIN_SHARE)
         self.assertEqual([entry["stage"] for entry in experiment.read_log(self.log)], ["practice", "check"])
 
 
