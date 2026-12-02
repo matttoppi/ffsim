@@ -1,7 +1,8 @@
 """Class comparison page: the current board against past players at each position.
 
-Past players carry their as-issued grades (each class graded only from classes
-known before its draft) and their NFL outcome. Each current prospect gets its
+Past players carry grades on one common scale (`history.common_scale_grades`:
+each class graded by the model fit on every other class with a known outcome)
+and their NFL outcome. Each current prospect gets its
 percentile among past grades at its position and the outcomes of past players
 with a similar grade. Self-contained HTML; nothing is fetched.
 """
@@ -159,7 +160,7 @@ button.more { margin-top: 10px; font: inherit; color: var(--text); background: v
 </header>
 <section class="notes" aria-label="How to read this page">
   <ul>
-    <li>Each dot is one drafted player. Past players show the grade the model gave before their draft, using only earlier classes. The current class uses the model fit on every class with a known outcome.</li>
+    <li>Each dot is one drafted player. All grades are on one scale: each past class is graded by the model fit on every other class with a known outcome (never on itself), and recent classes and the current class by the model fit on all of them. The past-classes page shows the grades as issued before each draft instead, which drift in scale from class to class.</li>
     <li>A filled past dot became an NFL starter or better (by the tier of his second-best season in years 1-4, or so far for recent classes). A hollow dot did not. Hover or tap a dot for the player.</li>
     <li><strong>Past percentile</strong>: the share of past players at the position with a lower grade. <strong>Similar past grades</strong>: how past players with a grade within 0.15 turned out (complete careers only).</li>
     <li class="caution">The current list holds only the prospects that ESPN has ranked so far. It grows until the draft.</li>

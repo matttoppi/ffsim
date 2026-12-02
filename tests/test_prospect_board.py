@@ -409,6 +409,18 @@ class CompareViewTest(unittest.TestCase):
                 self.assertAlmostEqual(prospect["percentile"], expected, delta=0.05)
                 self.assertGreaterEqual(prospect["similar"]["players"], compare_view.MIN_NEIGHBOURS)
 
+    def test_common_scale_never_grades_a_class_with_its_own_outcomes(self):
+        frame = synthetic_value_frame(classes=range(2005, 2018), censored_from=2016)
+        before = history.common_scale_grades(frame, first_class=2010)
+        changed = frame.copy()
+        own = changed.draft_class.eq(2012)
+        changed.loc[own, "y"] = 0.0
+        changed.loc[own, "outcome_tier"] = "none"
+        after = history.common_scale_grades(changed, first_class=2010)
+        np.testing.assert_allclose(before[before.draft_class.eq(2012)].grade, after[after.draft_class.eq(2012)].grade)
+        self.assertFalse(np.allclose(before[before.draft_class.eq(2011)].grade, after[after.draft_class.eq(2011)].grade))
+        self.assertEqual(sorted(before.draft_class.unique()), list(range(2010, 2018)))
+
     def test_similar_grade_window_widens_to_the_nearest_players(self):
         mature = pd.DataFrame({"grade": [0.1, 0.2, 3.9, 3.95, 3.97, 3.98, 3.99, 3.6, 3.5, 3.4],
                                "outcome_tier": ["none"] * 2 + ["elite"] * 8})

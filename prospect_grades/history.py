@@ -14,6 +14,7 @@ from prospect_grades.paths import derived_dir
 
 
 HISTORY_FILE = "as_issued_grades.parquet"
+COMMON_SCALE_FILE = "common_scale_grades.parquet"
 FIRST_TEST_CLASS = 2014
 INPUT_COLUMNS = ["espn_pre_draft_ranking", "college_athlete_id", *value_model.PROFILE_COLUMNS]
 
@@ -29,6 +30,26 @@ def value_frame(labels, inputs, as_of, first_season=2005, input_columns=INPUT_CO
         inputs[["draft_class", "overall_pick", *input_columns]], on=["draft_class", "overall_pick"],
         how="left", validate="1:1")
     return frame[frame.position.isin(value_target.POSITIONS)].reset_index(drop=True)
+
+
+def common_scale_grades(frame, first_class=FIRST_TEST_CLASS):
+    """Grades on one scale, for comparing classes with each other and with the current board.
+
+    As-issued grades come from a different model for each class, so their scale drifts. Here each mature class is
+    graded by the model fit on every other mature class (never on itself), and each later class by the model fit on
+    all mature classes, which is the model of the current board.
+    """
+    mature = frame[~frame.censored]
+    board_model = value_model.ValueModel().fit(mature)
+    rows = []
+    for draft_class in sorted(frame.draft_class.unique()):
+        if draft_class < first_class:
+            continue
+        test = frame[frame.draft_class.eq(draft_class)]
+        fitted = (value_model.ValueModel().fit(mature[mature.draft_class.ne(draft_class)])
+                  if draft_class in set(mature.draft_class) else board_model)
+        rows.append(pd.concat([test, fitted.predict(test)], axis=1))
+    return pd.concat(rows, ignore_index=True)
 
 
 def load_history():

@@ -277,7 +277,11 @@ def run_site(as_of, site_dir):
     if not document_path.exists() or not past_page.exists():
         raise SystemExit(f"Run `board --as-of {as_of.isoformat()}` and `history` first.")
     document = json.loads(document_path.read_text())
-    compare_page = compare_view.render(document, load_current_history())
+    load_current_history()
+    common = derived_dir() / history.COMMON_SCALE_FILE
+    if not common.exists():
+        raise SystemExit("Run `history` again: the common-scale grades are missing.")
+    compare_page = compare_view.render(document, pd.read_parquet(common))
     (board_dir / f"compare_{as_of.isoformat()}.html").write_text(compare_page)
     pages = {
         "board.html": (board_dir / f"board_{as_of.isoformat()}.html").read_text(),
@@ -301,8 +305,10 @@ def run_history(as_of):
     """As-issued league-free grades for past classes, the tier table, and the past-classes page (PG-015)."""
     labels = pd.read_parquet(derived_dir() / "labels.parquet")
     inputs = pd.read_parquet(derived_dir() / "inputs.parquet")
-    graded = value_model.walk_forward(history.value_frame(labels, inputs, as_of))
+    frame = history.value_frame(labels, inputs, as_of)
+    graded = value_model.walk_forward(frame)
     graded.to_parquet(derived_dir() / history.HISTORY_FILE, index=False)
+    history.common_scale_grades(frame).to_parquet(derived_dir() / history.COMMON_SCALE_FILE, index=False)
     (derived_dir() / f"{history.HISTORY_FILE}.json").write_text(json.dumps(_input_digests(), indent=2))
     target = OUTPUT_DIR / "history"
     target.mkdir(parents=True, exist_ok=True)
