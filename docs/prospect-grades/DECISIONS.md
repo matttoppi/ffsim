@@ -773,3 +773,54 @@ Two rounds ran.
     the level the check needs. A loop is worth running only for an idea
     with a broad gain across classes and rank bands, not for small tuning.
 
+## PG-020 Data search loop: new pre-draft data adds nothing to the ESPN rank (2026-12-01)
+
+The owner asked the loop to find new data, not only re-tune existing
+inputs. A researcher (GPT-6.2 Astra, high) surveyed sources and tested five
+inputs outside the command; an implementer and judge (Claude Opus 5.5, high)
+checked the work, linked the data, and logged eight practice tries (log
+tries 8-15). Definitions were fixed and committed before scoring. In all,
+13 variants were scored against practice outcomes. None beat PG-016
+(practice RMSE 0.35093).
+
+| Input (source) | Practice RMSE | Win share |
+|---|---|---|
+| QB sack rate, last two seasons (sportsdataverse, CC BY 4.0) | 0.35170 | 7.9% |
+| Best teammate's prior receiving yards (sportsdataverse) | 0.35210 | 7.8% |
+| Punt-return share (sportsdataverse) | 0.35238 | 5.2% |
+| Years since high-school signing (CFBD recruiting) | 0.35326 | 10.3% |
+| Consensus All-America flag (source not verified) | 0.35373 | 9.2% |
+| Top-100 recruit flag (CFBD recruiting) | 0.35289 | 2.2% |
+| Recruit rank score (CFBD recruiting) | 0.35424 | 0.5% |
+| RB speed score (combine) | 0.35185 | 16.9% |
+| TE speed score (combine) | 0.35200 | 0.2% |
+| WR vertical jump (combine) | 0.35155 | 20.0% |
+| WR speed score (combine) | 0.35196 | 0.0% |
+| Combine bundle (RB/TE speed score, WR vertical) | 0.35206 | 9.1% |
+| Recruit rank score plus combine bundle | 0.35313 | 12.0% |
+
+- The recruiting inputs score worse than the ESPN rank alone (0.35244):
+  the scouts' rank already prices recruiting, as it prices conference
+  strength (PG-016).
+- Sources that cannot be tested on the practice classes: CFBD player usage
+  and player PPA (no rows for 2004-2012), returning production (2014+), team
+  talent (2015+), transfers (2021+). CFBD roster experience and injury fields
+  are constant and unusable.
+- Recruit matching: CFBD athlete id, then name and committed school, then a
+  unique name in the window: 31-86% of each practice class (64% overall);
+  only national ranks 1-100 are used, because the 2000-2001 lists hold only
+  the top 119-130 recruits.
+- License: the combine and draft picks come from Pro Football Reference
+  through nflverse. PG-002 already records that private use was accepted.
+- Code kept: `prospect_grades/predraft_measures.py` links recruiting ranks
+  and combine drills on pre-draft keys only (tested), with the eight
+  candidate files, for later rounds and board descriptions.
+- Process: the implementer read its own eight log lines with `tail`; it saw
+  no check entry. No check was used; 4 remain. PG-016 stays.
+- Reading: with the free public data now tested (production, efficiency,
+  teammates, return work, recruiting, athletic testing, honors, team and
+  opponent strength), the ESPN rank plus the PG-016 college adjustment is
+  close to what public pre-draft data allows. The next gains need data of a
+  different kind (film or route charting, PG-017) or post-draft information
+  (the actual pick, Phase 3).
+

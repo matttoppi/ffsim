@@ -141,7 +141,7 @@ league-free grade out of 4 with tiers replaced the league-specific grade on
   ours against 0.876 his; WR 0.755 against 0.853 (the actual pick alone:
   0.793). WR is the weakest position of the model.
 - Tests: `tests/test_prospect_grades.py` (28) and `tests/test_prospect_board.py`
-  (42) pass; 138 in the suite.
+  (46) pass; 142 in the suite.
 - PG-018 (2026-12-01): experiment command for model changes, with a
   practice set (2005-2013, any number of tries), a logged check set
   (2014-2022, 97.5% rule, only after a passed practice run), and a committed
@@ -155,6 +155,10 @@ league-free grade out of 4 with tiers replaced the league-specific grade on
   coefficients passed the practice rule, but the gain came from two classes
   and from rank handling that does not fit later classes. Stopped with no
   check; 4 checks remain. Shared coefficients kept as an option (off).
+- PG-020 (2026-12-01): data search loop. Recruiting ranks, combine drills,
+  QB sack rate, receiving competition, punt returns, signing year, and
+  All-America honors: 13 variants, none beat PG-016 on the practice set.
+  No check used; 4 remain.
 
 ## Next step
 
