@@ -11,7 +11,7 @@ from ffsim.paths import PROJECT_ROOT
 import numpy as np
 
 from prospect_grades import (baseline, board, board_view, college, college_sources, compare_view, experiment, history,
-                             history_view, market, model, pick_range, sources, value_model)
+                             history_view, market, model, pick_range, private_site, sources, value_model)
 from prospect_grades.formats import load_formats
 from prospect_grades.labels import build_labels, drafted_sample
 from prospect_grades.paths import OUTPUT_DIR, derived_dir, raw_dir
@@ -27,7 +27,7 @@ GATE_POSITIONS = ("RB", "WR")
 def main(argv=None):
     parser = argparse.ArgumentParser(prog="python -m prospect_grades")
     parser.add_argument("command", choices=("snapshot", "labels", "baseline", "market-snapshot", "college", "gate", "predraft", "board",
-                                            "history", "experiment", "site"))
+                                            "history", "experiment", "site", "serve-site"))
     parser.add_argument("--as-of", type=date.fromisoformat, default=date.today())
     parser.add_argument("--supplement", type=Path, help="board: CSV with extra prospect fields or ranked prospects")
     parser.add_argument("--freeze", action="store_true", help="board: also write a frozen copy that is never overwritten")
@@ -35,10 +35,13 @@ def main(argv=None):
                         help="experiment: candidate file (default: PG-016 unchanged)")
     parser.add_argument("--stage", choices=experiment.STAGES, default="practice",
                         help="experiment: practice set (2005-2013) or the logged check set (2014-2022)")
-    parser.add_argument("--site-dir", type=Path, default=SITE_DIR, help="site: folder of the private pages")
+    parser.add_argument("--site-dir", type=Path, default=SITE_DIR, help="site, serve-site: folder of the private pages")
     args = parser.parse_args(argv)
     if args.command == "site":
         run_site(args.as_of, args.site_dir)
+        return
+    if args.command == "serve-site":
+        run_serve_site(args.as_of, args.site_dir)
         return
     if args.command == "board":
         run_board(args.as_of, args.supplement, args.freeze)
@@ -287,7 +290,7 @@ def run_site(as_of, site_dir):
         "board.html": (board_dir / f"board_{as_of.isoformat()}.html").read_text(),
         "compare.html": compare_page,
         "past.html": past_page.read_text(),
-        "index.html": compare_view.index_page(document),
+        "index.html": compare_page,
     }
     site_dir.mkdir(parents=True, exist_ok=True)
     for name, html in pages.items():
@@ -295,6 +298,23 @@ def run_site(as_of, site_dir):
         staging.write_text(html)
         staging.replace(site_dir / name)
     print(f"site: {len(pages)} pages -> {site_dir}")
+
+
+def run_serve_site(as_of, site_dir):
+    """Rebuild the board and the private pages, and serve them on the tailnet only (PG-002)."""
+    if not (derived_dir() / "labels.parquet").exists():
+        raise SystemExit(f"No prospect data in {derived_dir().parent}. Run `snapshot` and `labels`, "
+                         "or set PROSPECT_GRADES_DATA_DIR.")
+    try:
+        load_current_history()
+        current = (OUTPUT_DIR / "history" / "past_classes.html").exists() and (derived_dir() / history.COMMON_SCALE_FILE).exists()
+    except (SystemExit, FileNotFoundError):
+        current = False
+    if not current:
+        run_history(as_of)
+    run_board(as_of)
+    run_site(as_of, site_dir)
+    print(f"private pages on the tailnet only: {private_site.serve(site_dir)}")
 
 
 def _input_digests():

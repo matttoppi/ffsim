@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 
 from prospect_grades import (board, board_view, compare_view, experiment, history, history_view, market, pick_range,
-                             predraft_measures, value_model, value_target)
+                             predraft_measures, private_site, value_model, value_target)
 from prospect_grades.pick_range import LAST_PICK, PickDistribution, PickRangeModel
 
 
@@ -501,7 +501,43 @@ class CompareViewTest(unittest.TestCase):
         block = html.split('<script id="compare-data" type="application/json">')[1].split("</script>")[0]
         names = [p["name"] for p in json.loads(block)["positions"]["WR"]["past"]]
         self.assertTrue(names and all(name.endswith("</script>") for name in names))
-        self.assertIn("compare.html", compare_view.index_page(self.document))
+        self.assertIn("past.html", html)
+
+    def test_closest_past_players_are_nearest_first_with_complete_careers_only(self):
+        data = compare_view.comparison_data(self.document, self.past)
+        for position, block in data["positions"].items():
+            mature = self.past[self.past.position.eq(position) & ~self.past.censored]
+            names = set(mature.player_name)
+            for prospect in block["prospects"]:
+                closest = prospect["closest"]
+                self.assertEqual(len(closest), min(compare_view.CLOSEST_COUNT, len(mature)))
+                distances = [abs(c["grade"] - prospect["grade"]) for c in closest]
+                self.assertEqual(distances, sorted(distances))
+                self.assertTrue(all(c["name"] in names for c in closest))
+                farthest_kept = max(distances, default=0)
+                outside = mature[~mature.player_name.isin([c["name"] for c in closest])]
+                self.assertTrue(((outside.grade - prospect["grade"]).abs().round(2) >= round(farthest_kept, 2) - 0.01).all())
+
+
+class PrivateSiteTest(unittest.TestCase):
+    def test_server_binds_to_localhost_and_the_proxy_stays_on_the_tailnet(self):
+        calls = []
+
+        def run(command, **_):
+            calls.append(command)
+            return mock.Mock(stdout=json.dumps({"Self": {"DNSName": "host.example.ts.net."}}))
+
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"HOME": home}), \
+                mock.patch.object(private_site.sys, "platform", "darwin"):
+            private_site.ensure_local_server(Path(home) / "site", run=run)
+            agent = Path(home) / "Library" / "LaunchAgents" / f"{private_site.AGENT_LABEL}.plist"
+            arguments = private_site.plistlib.loads(agent.read_bytes())["ProgramArguments"]
+            private_site.ensure_local_server(Path(home) / "site", run=run)
+            url = private_site.ensure_tailnet_proxy(run=run)
+        self.assertEqual(arguments[arguments.index("--bind") + 1], "127.0.0.1")
+        self.assertEqual([c[1] for c in calls if c[0] == "launchctl"], ["bootout", "bootstrap", "kickstart"])
+        self.assertFalse(any("funnel" in part for command in calls for part in command))
+        self.assertEqual(url, f"https://host.example.ts.net:{private_site.TAILNET_PORT}/")
 
 
 class FreezeTest(unittest.TestCase):

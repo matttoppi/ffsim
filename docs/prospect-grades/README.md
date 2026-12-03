@@ -58,11 +58,35 @@ python -m prospect_grades history    # as-issued league-free past grades and the
 python -m prospect_grades experiment --candidate prospect_grades/candidates/<file>.py [--stage check]   # score a model change (PG-018)
 python -m prospect_grades board --as-of 2026-12-01 [--supplement extra.csv] [--freeze]
 python -m prospect_grades site --as-of 2026-12-01   # private pages (board, class comparison, past classes) for a private server
+python -m prospect_grades serve-site   # rebuild today's board and pages, and serve them on the tailnet only (macOS)
 ```
+
+### Private pages on the tailnet
+
+Run from any checkout or worktree, with the project's Python (in a worktree
+without `.venv`, use the main checkout's `.venv/bin/python`):
+
+```bash
+python -m prospect_grades serve-site
+```
+
+It runs `history` when the past-class grades are missing or out of date, then
+`board` and `site` for today (`--as-of` sets another date), and then:
+
+- installs or refreshes the launch agent `com.matt.prospect-grades.site-server`,
+  which serves `~/.local/share/prospect_grades/site` on `127.0.0.1:8446` only;
+- runs `tailscale serve --bg --https=8445 http://127.0.0.1:8446`, which only
+  devices on the tailnet can open;
+- prints the address, for example `https://<machine>.<tailnet>.ts.net:8445/`.
+
+The address opens the class comparison page, with links to the full board
+and the past classes. The pages do not update by themselves: run the command
+again for a new board. Never use `tailscale funnel` for these pages (PG-002).
 
 ## Data
 
-The data root is `data/prospect_grades/` (ignored by Git). Set
+The data root is `~/.local/share/prospect_grades/data/`, outside the
+repository, so every checkout and worktree uses the same data. Set
 `PROSPECT_GRADES_DATA_DIR` to use another location, for example a share on
 nexus for large inputs. Raw source files are never committed.
 

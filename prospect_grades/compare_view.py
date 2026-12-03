@@ -3,8 +3,9 @@
 Past players carry grades on one common scale (`history.common_scale_grades`:
 each class graded by the model fit on every other class with a known outcome)
 and their NFL outcome. Each current prospect gets its
-percentile among past grades at its position and the outcomes of past players
-with a similar grade. Self-contained HTML; nothing is fetched.
+percentile among past grades at its position, the outcomes of past players
+with a similar grade, and the past players with the closest grades.
+Self-contained HTML; nothing is fetched.
 """
 
 import json
@@ -20,6 +21,7 @@ from prospect_grades.value_model import GRADE_TIERS
 POSITIONS = ("QB", "RB", "WR", "TE")
 NEIGHBOUR_WINDOW = 0.15  # grade points on each side
 MIN_NEIGHBOURS = 8
+CLOSEST_COUNT = 6
 
 
 def similar_grade_outcomes(grade, mature):
@@ -36,6 +38,18 @@ def similar_grade_outcomes(grade, mature):
         "starter_rate": round(float(tiers.isin(["starter", "elite"]).mean()), 3),
         "elite_rate": round(float(tiers.eq("elite").mean()), 3),
     }
+
+
+def closest_past_players(grade, mature, count=CLOSEST_COUNT):
+    """The past players with complete careers whose grades are nearest, nearest first."""
+    nearest = mature.loc[(mature.grade - grade).abs().sort_values(kind="stable").index[:count]]
+    return [{
+        "name": row.player_name,
+        "draft_class": int(row.draft_class),
+        "grade": round(float(row.grade), 2),
+        "outcome": row.outcome,
+        "hit": row.outcome_tier in ("starter", "elite"),
+    } for row in nearest.itertuples(index=False)]
 
 
 def comparison_data(document, past):
@@ -60,6 +74,7 @@ def comparison_data(document, past):
                 "tier": prospect["grade"]["tier"],
                 "percentile": round(float(np.searchsorted(grades, grade, side="left") / len(grades)), 3) if len(grades) else None,
                 "similar": similar_grade_outcomes(grade, mature) if len(mature) else None,
+                "closest": closest_past_players(grade, mature),
             })
         positions[position] = {
             "prospects": sorted(prospects, key=lambda p: -p["grade"]),
@@ -81,42 +96,6 @@ def comparison_data(document, past):
         "tiers": [{"tier": name, "lowest": None if np.isinf(lowest) else lowest} for name, lowest in GRADE_TIERS],
         "positions": positions,
     }
-
-
-def index_page(document):
-    board = document["board"]
-    links = [
-        ("board.html", f"{board['draft_year']} board", "Grades, tiers, and projected picks for the prospects ESPN has ranked."),
-        ("compare.html", "Class comparison", "This class against every past class, by position, with how similar past grades turned out."),
-        ("past.html", "Past classes", "Every past player's grade before his draft, and his NFL outcome."),
-    ]
-    items = "".join(f'<li><a href="{href}"><strong>{title}</strong></a><br><span class="meta">{text}</span></li>'
-                    for href, title, text in links)
-    return INDEX.replace("__STYLE__", STYLE).replace("__AS_OF__", board["as_of"]).replace("__ITEMS__", items)
-
-
-INDEX = """<!doctype html>
-<html lang="en">
-<head>
-<meta charset="utf-8">
-<meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Prospect grades</title>
-<style>
-__STYLE__
-ul.pages { list-style: none; padding: 0; margin: 20px 0; display: grid; gap: 12px; }
-ul.pages li { background: var(--surface); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
-ul.pages a { color: var(--accent); font-size: 16px; text-decoration: none; }
-ul.pages a:hover { text-decoration: underline; }
-</style>
-</head>
-<body>
-<main>
-<header><h1>Prospect grades</h1><div class="meta">Private. Board as of __AS_OF__.</div></header>
-<ul class="pages">__ITEMS__</ul>
-</main>
-</body>
-</html>
-"""
 
 
 def render(document, past):
@@ -149,6 +128,15 @@ tr.now td { background: var(--accent-soft); }
 .card .line { display: flex; justify-content: space-between; gap: 8px; font-size: 13px; margin-top: 6px; font-variant-numeric: tabular-nums; }
 .card .line span:first-child { color: var(--muted); }
 h2 { font-size: 16px; margin: 24px 0 4px; }
+nav.pages { display: flex; flex-wrap: wrap; gap: 4px 16px; font-size: 13px; margin-top: 6px; }
+nav.pages a { color: var(--accent); text-decoration: none; }
+nav.pages a:hover { text-decoration: underline; }
+.comps { margin-top: 10px; border-top: 1px solid var(--line); padding-top: 8px; }
+.comps .meta { margin-bottom: 4px; }
+.comps ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 3px; font-size: 13px; }
+.comps li { display: flex; justify-content: space-between; gap: 8px; font-variant-numeric: tabular-nums; }
+.comps li .who { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.comps li .how { white-space: nowrap; }
 button.more { margin-top: 10px; font: inherit; color: var(--text); background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; min-height: 36px; cursor: pointer; }
 </style>
 </head>
@@ -157,12 +145,13 @@ button.more { margin-top: 10px; font: inherit; color: var(--text); background: v
 <header>
   <h1 id="title"></h1>
   <div class="meta" id="meta"></div>
+  <nav class="pages" aria-label="Other pages"><a href="board.html">Full board with projected picks</a><a href="past.html">Past classes with grades as issued</a></nav>
 </header>
 <section class="notes" aria-label="How to read this page">
   <ul>
     <li>Each dot is one drafted player. All grades are on one scale: each past class is graded by the model fit on every other class with a known outcome (never on itself), and recent classes and the current class by the model fit on all of them. The past-classes page shows the grades as issued before each draft instead, which drift in scale from class to class.</li>
     <li>A filled past dot became an NFL starter or better (by the tier of his second-best season in years 1-4, or so far for recent classes). A hollow dot did not. Hover or tap a dot for the player.</li>
-    <li><strong>Past percentile</strong>: the share of past players at the position with a lower grade. <strong>Similar past grades</strong>: how past players with a grade within 0.15 turned out (complete careers only).</li>
+    <li><strong>Past percentile</strong>: the share of past players at the position with a lower grade. <strong>Similar past grades</strong>: how past players with a grade within 0.15 turned out (complete careers only). <strong>Closest past grades</strong>: the past players at the position whose grades are nearest, with how each turned out (complete careers only).</li>
     <li class="caution">The current list holds only the prospects that ESPN has ranked so far. It grows until the draft.</li>
   </ul>
 </section>
@@ -212,7 +201,10 @@ function cards(pos) {
       <div class="line"><span>Grade</span><span><strong>${p.grade.toFixed(2)}</strong> <span class="badge-tier grade-tier-${esc(p.tier)}">${esc(p.tier)}</span></span></div>
       <div class="line"><span>Past percentile (${state.position})</span><span>${pct(p.percentile)}</span></div>
       ${s ? `<div class="line"><span>Similar past grades (${s.players}, ${s.grade_low.toFixed(2)}–${s.grade_high.toFixed(2)})</span><span>${pct(s.starter_rate)} starters</span></div>
-      <div class="line"><span></span><span>${pct(s.elite_rate)} elite</span></div>` : ""}</div>`;
+      <div class="line"><span></span><span>${pct(s.elite_rate)} elite</span></div>` : ""}
+      ${p.closest.length ? `<div class="comps"><div class="meta">Closest past grades</div><ol>${p.closest.map((c) => `
+        <li><span class="who">${esc(c.name)} <span class="meta">${c.draft_class}</span></span>
+        <span class="how">${c.grade.toFixed(2)} · <span class="tier-${esc(String(c.outcome).split(" ")[0])}">${esc(c.outcome)}</span></span></li>`).join("")}</ol></div>` : ""}</div>`;
   }).join("") : `<p class="meta">ESPN has not ranked a ${state.position} prospect for ${data.draft_year} yet.</p>`;
 }
 
