@@ -160,6 +160,16 @@ league-free grade out of 4 with tiers replaced the league-specific grade on
   All-America honors: 13 variants, none beat PG-016 on the practice set.
   No check used; 4 remain.
 
+- `python -m prospect_grades serve-site`: rebuilds today's board and the
+  private pages, and serves them on the tailnet only (macOS launch agent on
+  `127.0.0.1:8446`, `tailscale serve` on port 8445). The address opens the
+  class comparison page: each 2027 prospect against past players at the
+  position, with the past players whose grades are closest. Run it again for a
+  new board; the pages do not update by themselves.
+- The data root moved out of the checkouts to
+  `~/.local/share/prospect_grades/data/` on 2026-12-03 (PG-002), so every
+  worktree uses the same data.
+
 ## Next step
 
 Keep the daily ESPN snapshots running, rebuild the board as ESPN adds

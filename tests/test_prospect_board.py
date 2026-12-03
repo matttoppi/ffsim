@@ -12,7 +12,7 @@ import numpy as np
 import pandas as pd
 
 from prospect_grades import (board, board_view, compare_view, experiment, history, history_view, market, pick_range,
-                             predraft_measures, value_model, value_target)
+                             predraft_measures, private_site, value_model, value_target)
 from prospect_grades.pick_range import LAST_PICK, PickDistribution, PickRangeModel
 
 
@@ -517,6 +517,27 @@ class CompareViewTest(unittest.TestCase):
                 farthest_kept = max(distances, default=0)
                 outside = mature[~mature.player_name.isin([c["name"] for c in closest])]
                 self.assertTrue(((outside.grade - prospect["grade"]).abs().round(2) >= round(farthest_kept, 2) - 0.01).all())
+
+
+class PrivateSiteTest(unittest.TestCase):
+    def test_server_binds_to_localhost_and_the_proxy_stays_on_the_tailnet(self):
+        calls = []
+
+        def run(command, **_):
+            calls.append(command)
+            return mock.Mock(stdout=json.dumps({"Self": {"DNSName": "host.example.ts.net."}}))
+
+        with tempfile.TemporaryDirectory() as home, mock.patch.dict(os.environ, {"HOME": home}), \
+                mock.patch.object(private_site.sys, "platform", "darwin"):
+            private_site.ensure_local_server(Path(home) / "site", run=run)
+            agent = Path(home) / "Library" / "LaunchAgents" / f"{private_site.AGENT_LABEL}.plist"
+            arguments = private_site.plistlib.loads(agent.read_bytes())["ProgramArguments"]
+            private_site.ensure_local_server(Path(home) / "site", run=run)
+            url = private_site.ensure_tailnet_proxy(run=run)
+        self.assertEqual(arguments[arguments.index("--bind") + 1], "127.0.0.1")
+        self.assertEqual([c[1] for c in calls if c[0] == "launchctl"], ["bootout", "bootstrap", "kickstart"])
+        self.assertFalse(any("funnel" in part for command in calls for part in command))
+        self.assertEqual(url, f"https://host.example.ts.net:{private_site.TAILNET_PORT}/")
 
 
 class FreezeTest(unittest.TestCase):

@@ -18,8 +18,10 @@ dynasty integration needs its own decision.
   use of its data; the owner accepted private use on 2026-12-01. Any public
   release of grades needs a new decision and a licence-clean source for draft
   picks (CollegeFootballData has picks from 1967) and athletic testing.
-- Raw source files are never committed. The data root is `data/prospect_grades/`
-  (ignored) or `PROSPECT_GRADES_DATA_DIR`. A manifest in the data root records
+- Raw source files are never committed. The data root is
+  `~/.local/share/prospect_grades/data/` (outside the repository, since
+  2026-12-03; before that `data/prospect_grades/` in each checkout) or
+  `PROSPECT_GRADES_DATA_DIR`. A manifest in the data root records
   each file's URL, SHA-256, size, and download time.
 - Play-by-play is reduced to per-season counts at download time; the raw files
   are not kept.
