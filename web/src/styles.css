@@ -1837,14 +1837,33 @@ code {
   color: var(--gold);
 }
 
-/* Heading explanation shown ABOVE the table: hovering or focusing a
-   heading swaps the section subtitle for the metric's help text. A
-   below-anchored tooltip would cover the top rows, and an above-anchored
-   one would clip at the scroll wrapper's edge. */
-.projection-overall-help {
+/* Heading help bubble, anchored ABOVE the table. It is a sibling of the
+   scroll wrapper (not inside it), so the overflow:auto wrapper cannot
+   clip it, and it is out of flow with pointer-events off, so hovering
+   never shifts layout or re-triggers itself. */
+.projection-overall {
+  overflow: visible;
+}
+
+.projection-table-anchor {
+  position: relative;
+}
+
+.projection-overall-tooltip {
+  position: absolute;
+  bottom: calc(100% + 4px);
+  right: 8px;
+  z-index: 5;
+  width: 260px;
+  padding: 8px 10px;
+  border: 1px solid var(--line);
+  background: var(--booth-raised);
   color: var(--chalk);
-  text-align: right;
-  max-width: 46ch;
+  font-size: 0.74rem;
+  line-height: 1.4;
+  text-align: left;
+  pointer-events: none;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.35);
 }
 
 .projection-position tbody th small {
@@ -2223,6 +2242,66 @@ code {
   margin: 0;
   color: var(--dim);
   font-size: 0.85rem;
+}
+
+.scout-controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 20px;
+  margin-bottom: 8px;
+}
+
+.scout-controls .projection-view-row {
+  flex-wrap: wrap;
+}
+
+.scout-controls .projection-view-toggle {
+  flex-wrap: wrap;
+}
+
+.scout-dist-sample,
+.scout-dist-empty {
+  margin: 0;
+  color: var(--dim);
+  font-size: 0.78rem;
+}
+
+.scout-dist {
+  display: grid;
+  gap: 3px;
+  margin: 4px 0 0;
+  padding: 0;
+  list-style: none;
+}
+
+.scout-dist li {
+  display: grid;
+  grid-template-columns: 3ch 1fr auto;
+  align-items: center;
+  gap: 8px;
+  font-family: var(--mono);
+  font-size: 0.78rem;
+}
+
+.scout-dist-round {
+  color: var(--dim);
+}
+
+.scout-dist-bar {
+  display: block;
+  height: 8px;
+  background: var(--booth);
+  border: 1px solid var(--line);
+}
+
+.scout-dist-bar > span {
+  display: block;
+  height: 100%;
+  background: var(--gold);
+}
+
+.scout-dist-value {
+  white-space: nowrap;
 }
 
 /* Controls */
@@ -3666,6 +3745,421 @@ code {
   color: var(--dim);
   font-size: 0.7rem;
   margin: 0 4px;
+}
+
+/* Phones: one column, tighter gutters, thumb-sized controls. */
+
+@media (max-width: 640px) {
+  .shell {
+    padding: 0 12px 40px;
+  }
+
+  /* App bar: brand + actions on one row, tabs as a scrolling strip below. */
+  .appbar {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    gap: 6px 10px;
+    margin: 0 -12px 12px;
+    padding: 6px 12px 0;
+  }
+
+  .appbar-brand {
+    gap: 10px;
+  }
+
+  .wordmark {
+    font-size: 1.05rem;
+    padding: 3px 6px;
+  }
+
+  .appbar-league-name {
+    font-size: 0.95rem;
+  }
+
+  .appbar-league-meta {
+    display: none;
+  }
+
+  .masthead-actions {
+    grid-column: 2;
+    grid-row: 1;
+    gap: 8px;
+  }
+
+  .masthead-actions .button-ghost {
+    padding: 6px 10px;
+    font-size: 0.85rem;
+    white-space: nowrap;
+  }
+
+  .status-chip {
+    font-size: 0.82rem;
+    padding: 4px 10px;
+  }
+
+  .app-tabs {
+    grid-column: 1 / -1;
+    grid-row: 2;
+    margin: 0 -12px;
+    padding: 0 8px;
+    overflow-x: auto;
+    scrollbar-width: none;
+    scroll-snap-type: x proximity;
+  }
+
+  .app-tabs::-webkit-scrollbar {
+    display: none;
+  }
+
+  .app-tab {
+    flex-shrink: 0;
+    scroll-snap-align: start;
+    white-space: nowrap;
+    padding: 10px;
+    font-size: 0.9rem;
+    letter-spacing: 0.06em;
+  }
+
+  /* iOS zooms the page when a focused input is under 16px. */
+  input,
+  select,
+  textarea {
+    font-size: 16px;
+  }
+
+  .banner {
+    padding: 10px 12px;
+    margin-bottom: 12px;
+  }
+
+  .panel {
+    padding: 14px;
+  }
+
+  .draft-intel,
+  .layout,
+  .stage {
+    gap: 12px;
+  }
+
+  .setup-summary {
+    padding: 12px 14px;
+  }
+
+  .setup-summary-title {
+    flex-direction: column;
+    align-items: stretch;
+    gap: 2px;
+  }
+
+  .setup-body {
+    padding: 0 14px 14px;
+  }
+
+  .setup-steps {
+    gap: 8px 20px;
+  }
+
+  .draft-form {
+    gap: 12px;
+  }
+
+  .draft-form-actions .button-run,
+  .draft-actions .button-run,
+  .picker-go,
+  .controls .button-run {
+    width: 100%;
+  }
+
+  .picker-row .picker-go {
+    flex: 1 1 100%;
+  }
+
+  .readiness-grid {
+    gap: 8px;
+  }
+
+  /* Live draft command strip. */
+  .command-strip {
+    margin: -14px -14px 14px;
+    gap: 0;
+  }
+
+  .command-state {
+    flex: 1;
+    padding: 8px 12px;
+  }
+
+  .command-rec {
+    flex: 1 1 100%;
+    min-width: 0;
+    margin-left: 0;
+    padding: 10px 14px;
+    border-left: 0;
+    border-top: 1px solid var(--line);
+  }
+
+  .command-rec-player,
+  .command-state h3 {
+    font-size: 1.2rem;
+  }
+
+  .command-strip .clock-facts {
+    flex: 1 1 100%;
+    margin: 0;
+    padding: 10px 14px;
+    border-top: 1px solid var(--line);
+  }
+
+  .command-strip .button-run {
+    flex: 1 1 100%;
+    margin: 0 14px 12px;
+  }
+
+  .live-tabs {
+    overflow-x: auto;
+    scrollbar-width: none;
+  }
+
+  .live-tabs [role='tab'] {
+    flex-shrink: 0;
+    white-space: nowrap;
+    padding: 10px 12px;
+  }
+
+  .board-row,
+  .pick-feed-row {
+    gap: 10px;
+    padding: 10px 12px;
+  }
+
+  .board {
+    max-height: none;
+  }
+
+  .metric-glossary dl,
+  .timing-grid,
+  .falloff-grid,
+  .decision-mode-options,
+  .scout-grid,
+  .league-list {
+    grid-template-columns: 1fr;
+  }
+
+  .projection-callout {
+    padding: 12px;
+  }
+
+  .projection-plans {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  /* Grid items default to min-width:auto, so the nowrap tables were
+     widening the whole board past the viewport. Let tracks shrink, then
+     fit the tables: smaller type, wrapping headers and names, no rank
+     column (rows are already in rank order). */
+  .projection-board > *,
+  .projection-position-lists > * {
+    min-width: 0;
+  }
+
+  .projection-position table {
+    font-size: 0.74rem;
+  }
+
+  .projection-position th,
+  .projection-position td {
+    padding: 6px 4px;
+  }
+
+  .projection-position thead th {
+    white-space: normal;
+    font-size: 0.62rem;
+    line-height: 1.2;
+    vertical-align: bottom;
+  }
+
+  .projection-position th:first-child,
+  .projection-position td:first-child {
+    display: none;
+  }
+
+  .projection-position th:last-child,
+  .projection-position td:last-child {
+    padding-right: 8px;
+  }
+
+  .projection-position tbody th {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .projection-position tbody th small {
+    display: inline;
+    margin-left: 4px;
+  }
+
+  .projection-overall tbody th .pos-badge {
+    margin-right: 5px;
+    padding: 2px 4px;
+    font-size: 0.7rem;
+  }
+
+  .projection-overall-tooltip {
+    right: 0;
+    width: min(260px, 100%);
+  }
+
+  /* My ranks: ADP drops under the name so the +/- buttons stay on screen. */
+  .ranks-row {
+    grid-template-columns: auto 36px minmax(0, 1fr) auto;
+    grid-template-areas:
+      'rank badge player offset'
+      'rank badge adp actions';
+    gap: 4px 8px;
+    padding: 8px 10px;
+  }
+
+  .ranks-rank {
+    grid-area: rank;
+  }
+
+  .ranks-row .pos-badge {
+    grid-area: badge;
+  }
+
+  .ranks-player {
+    grid-area: player;
+  }
+
+  .ranks-adp {
+    grid-area: adp;
+    text-align: left;
+    font-size: 0.78rem;
+    color: var(--dim);
+  }
+
+  .ranks-adp small {
+    display: inline;
+    margin-right: 4px;
+  }
+
+  .ranks-offset {
+    grid-area: offset;
+    justify-self: end;
+    min-width: 34px;
+  }
+
+  .ranks-actions {
+    grid-area: actions;
+    justify-self: end;
+    gap: 3px;
+  }
+
+  .ranks-step {
+    width: 32px;
+    height: 32px;
+  }
+
+  .ranks-list {
+    max-height: none;
+  }
+
+  .ranks-controls input[type='search'] {
+    flex: 1 1 100%;
+  }
+
+  /* Season simulator. */
+  .ticker-count {
+    font-size: 2.2rem;
+  }
+
+  .ticker-stats {
+    gap: 16px;
+  }
+
+  .ticker-stats dd {
+    font-size: 1.1rem;
+  }
+
+  .race-share {
+    font-size: 1.2rem;
+    min-width: 56px;
+  }
+
+  .race-count {
+    display: none;
+  }
+
+  /* Result tables fit the screen: smaller type, wrapping headers, no
+     rank column or monogram, no mini bar. */
+  .standings-table,
+  .player-table {
+    font-size: 0.8rem;
+  }
+
+  .standings-table th,
+  .standings-table td,
+  .player-table th,
+  .player-table td {
+    padding: 7px 4px;
+  }
+
+  .standings-table th,
+  .player-table th {
+    white-space: normal;
+    font-size: 0.66rem;
+    letter-spacing: 0.06em;
+    line-height: 1.2;
+    vertical-align: bottom;
+  }
+
+  .standings-table th:first-child,
+  .standings-table td:first-child,
+  .standings-table .mono-sm,
+  .mini-track {
+    display: none;
+  }
+
+  .standings-table .col-team,
+  .player-table td:first-child {
+    white-space: normal;
+    overflow-wrap: anywhere;
+  }
+
+  .team-details h3 {
+    font-size: 1.4rem;
+  }
+
+  .team-summary dd,
+  .range-grid dd {
+    font-size: 1.15rem;
+  }
+
+  .team-summary,
+  .range-grid {
+    gap: 6px;
+  }
+}
+
+/* Touch screens: every tappable control gets a finger-sized hit area. */
+@media (pointer: coarse) {
+  .button-ghost,
+  .pos-chip,
+  .race-tab,
+  .ranks-pills button,
+  .projection-view-toggle button,
+  .decision-mode button,
+  .ranks-offset-picker button,
+  .league-card {
+    min-height: 40px;
+  }
+
+  .check input,
+  .checkbox-field input {
+    width: 20px;
+    height: 20px;
+  }
 }
 
 @theme inline {

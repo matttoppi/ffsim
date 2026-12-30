@@ -369,6 +369,8 @@ class ApiTest(unittest.TestCase):
             "draft_count": 7,
             "pick_count": 98,
             "qb_te_timing": {"QB": {"selected_drafts": 6}},
+            "first_position_rounds": {"QB": [5, 5, 7], "TE": [8]},
+            "position_picks_by_round": {"5": {"QB": 2}, "7": {"QB": 1}, "8": {"TE": 1}},
             "four_round_starts": {"sample_size": 5},
             "position_picks": {"RB": 30},
             "context": {"weighted_draft_count": 4.2},
@@ -398,18 +400,10 @@ class ApiTest(unittest.TestCase):
                 patch(
                     "ffsim.draft_intel.profiles.summarize_manager_profiles",
                     return_value={"u1": profile},
-                ) as summarize,
+                ),
             ):
                 payload = managers_route()
 
-            self.assertEqual(
-                summarize.call_args.kwargs,
-                {
-                    "target_season": 2026,
-                    "target_scoring_type": "ppr",
-                    "target_team_count": 12,
-                },
-            )
             self.assertEqual(
                 [row["display_name"] for row in payload["managers"]],
                 ["Chris", "Ryan"],

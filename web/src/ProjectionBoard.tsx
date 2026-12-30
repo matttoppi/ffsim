@@ -300,20 +300,19 @@ export const ProjectionBoard = memo(function ProjectionBoard({
               <div>
                 <strong>Overall · next best pick</strong>
               </div>
-              <small
-                className={overallHelp ? 'projection-overall-help' : undefined}
-                aria-live="polite"
-              >
-                {overallHelp ?? (
-                  <>
-                    Top {overallPlayers.length} across positions · sorted by{' '}
-                    {OVERALL_SORTS[overallSort].label} · hover a heading for its
-                    meaning
-                  </>
-                )}
+              <small aria-live="polite">
+                Top {overallPlayers.length} across positions · sorted by{' '}
+                {OVERALL_SORTS[overallSort].label} · hover a heading for its
+                meaning
               </small>
             </header>
-            <div className="projection-table-wrap">
+            <div className="projection-table-anchor">
+              {overallHelp && (
+                <div className="projection-overall-tooltip" role="status">
+                  {overallHelp}
+                </div>
+              )}
+              <div className="projection-table-wrap">
               <table>
                 <thead>
                   <tr>
@@ -406,6 +405,7 @@ export const ProjectionBoard = memo(function ProjectionBoard({
                   ))}
                 </tbody>
               </table>
+            </div>
             </div>
           </section>
         )}

@@ -649,14 +649,8 @@ export interface ManagerHistoryProfile {
   draft_count: number
   pick_count: number
   weighted_draft_count: number
-  qb_te_timing: Record<string, {
-    selected_drafts: number
-    not_selected_drafts: number
-    first_round_counts: Record<string, number>
-    sample_weight: number
-    selected_weight: number
-    weighted_first_rounds: Record<string, number>
-  }>
+  first_position_rounds: Record<string, number[]>
+  position_picks_by_round: Record<string, Record<string, number>>
   four_round_starts: {
     sample_size: number
     rb_shape: Record<string, number>

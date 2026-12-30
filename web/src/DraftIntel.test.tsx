@@ -69,6 +69,52 @@ describe('DraftIntel', () => {
     })
   })
 
+  it('lets the user clear and replace the configured real draft ID', async () => {
+    const { rerender } = render(<DraftIntel currentDraftId="configured" />)
+    const input = () => screen.getByLabelText<HTMLInputElement>('Real Sleeper draft ID')
+    expect(input().value).toBe('configured')
+
+    fireEvent.change(input(), { target: { value: '' } })
+    expect(input().value).toBe('')
+    rerender(<DraftIntel currentDraftId="configured" />)
+    expect(input().value).toBe('')
+    rerender(<DraftIntel currentDraftId="other" />)
+    expect(input().value).toBe('')
+
+    fireEvent.change(screen.getByLabelText('Sleeper username'), { target: { value: 'mtoppi' } })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Prepare draft' }))
+    })
+    expect(fetchMock.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false)
+
+    fireEvent.change(input(), { target: { value: 'replacement' } })
+    await act(async () => {
+      fireEvent.click(screen.getByRole('button', { name: 'Prepare draft' }))
+    })
+    const call = fetchMock.mock.calls.find(([, init]) => init?.method === 'POST')
+    expect(JSON.parse(String(call?.[1]?.body))).toEqual({
+      draft_id: 'replacement',
+      username: 'mtoppi',
+    })
+  })
+
+  it('fills an untouched draft ID when it arrives later but keeps user edits', () => {
+    const untouched = render(<DraftIntel currentDraftId={null} />)
+    const input = () => screen.getByLabelText<HTMLInputElement>('Real Sleeper draft ID')
+    expect(input().value).toBe('')
+    untouched.rerender(<DraftIntel currentDraftId="arrived" />)
+    expect(input().value).toBe('arrived')
+    untouched.unmount()
+
+    const edited = render(<DraftIntel currentDraftId={null} />)
+    fireEvent.change(input(), { target: { value: 'typed' } })
+    edited.rerender(<DraftIntel currentDraftId="arrived" />)
+    expect(input().value).toBe('typed')
+    fireEvent.change(input(), { target: { value: '' } })
+    edited.rerender(<DraftIntel currentDraftId="arrived-again" />)
+    expect(input().value).toBe('')
+  })
+
   const pick = (pick_no: number, name: string) => ({
     pick_no,
     round: 1,
@@ -680,12 +726,17 @@ describe('DraftIntel', () => {
     expect(
       screen.getByRole('button', { name: 'ADP' }).closest('th')?.getAttribute('data-help'),
     ).toMatch(/Average draft position/)
-    // Hovering a heading swaps the subtitle above the table for its help.
+    // Hovering a heading shows its help bubble above the table; the
+    // persistent sort summary never changes.
     fireEvent.mouseEnter(screen.getByRole('button', { name: 'VORP' }))
     expect(
       screen.getByText(/Value over replacement player\. This value is the projected points/),
     ).toBeTruthy()
+    expect(screen.getByText(/sorted by Roster value · hover a heading/)).toBeTruthy()
     fireEvent.mouseLeave(screen.getByRole('button', { name: 'VORP' }))
+    expect(
+      screen.queryByText(/Value over replacement player\. This value is the projected points/),
+    ).toBeNull()
     expect(screen.getByText(/sorted by Roster value · hover a heading/)).toBeTruthy()
     // Clicking a metric heading re-sorts the overall table; QB leads on
     // projected points (390 vs 284) and ADP (7 vs 8), RB on roster value.

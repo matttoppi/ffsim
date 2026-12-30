@@ -334,7 +334,8 @@ export function DraftIntel({
   currentDraftId: string | null
   onOpenRanks?: () => void
 }) {
-  const [draftId, setDraftId] = useState(currentDraftId ?? '')
+  const [draftIdOverride, setDraftIdOverride] = useState<string | null>(null)
+  const draftId = draftIdOverride ?? currentDraftId ?? ''
   const [mockDraftId, setMockDraftId] = useState('')
   const [username, setUsername] = useState('')
   const [preparation, setPreparation] = useState<DraftPreparation>({ status: 'idle' })
@@ -348,10 +349,6 @@ export function DraftIntel({
   const [setupOpen, setSetupOpen] = useState(true)
   const [lastSyncAt, setLastSyncAt] = useState<number | null>(null)
   const [forceRefresh, setForceRefresh] = useState(false)
-
-  useEffect(() => {
-    if (!draftId && currentDraftId) setDraftId(currentDraftId)
-  }, [currentDraftId, draftId])
 
   useEffect(() => {
     void getDraftPreparation().then(setPreparation, () => {})
@@ -1446,7 +1443,7 @@ export function DraftIntel({
             <input
               id="real-draft-id"
               value={draftId}
-              onChange={(event) => setDraftId(event.target.value)}
+              onChange={(event) => setDraftIdOverride(event.target.value)}
               placeholder="e.g. 1131…"
             />
           </div>

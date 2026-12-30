@@ -239,12 +239,20 @@ Compact profile:
 CHRIS - MEDIUM/HIGH CONFIDENCE
 Board adherence: Low
 Draft volatility: High
-First QB: usually R5-R7
+First QB rounds: R5 3/5 (60%), R7 2/5 (40%)   (illustrative)
 Early rounds: WR-heavy
 Repeat-player tendency: High
 2026 elevated targets: A, B, C
 Current live roster: WR, WR, RB
 ```
+
+Implemented round-distribution contract: every manager card shares one
+QB/RB/WR/TE/K/DEF position selector and a First pick vs All picks mode.
+First-pick percentages are conditional on histories with a recorded first
+selection at that position; histories with none are noted separately rather
+than counted as a bin. All-picks percentages are among that position's picks
+with recorded rounds. Both views are raw, unweighted descriptive samples of
+past drafts, not predictions.
 
 ### 21.4 Main on-the-clock view
 

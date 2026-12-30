@@ -2092,6 +2092,8 @@ def create_app(config_path="config.json", telemetry_path=None):
                         "weighted_draft_count"
                     ],
                     "qb_te_timing": profile["qb_te_timing"],
+                    "first_position_rounds": profile["first_position_rounds"],
+                    "position_picks_by_round": profile["position_picks_by_round"],
                     "four_round_starts": profile["four_round_starts"],
                     "position_picks": profile["position_picks"],
                 }
