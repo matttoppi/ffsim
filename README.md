@@ -61,6 +61,41 @@ python main.py simulate --plots
 
 The JSON result is the intended boundary for a future API or website: it contains run metadata plus team probabilities and player summaries.
 
+## Hosting and performance
+
+Do not run the simulation for every page view. Precompute `results.json` after refreshing the inputs, then serve it with a static website. This makes page loads fast, avoids server cold starts, and can be hosted for free with GitHub Pages or Cloudflare Pages.
+
+Recommended schedule:
+
+- During the season, refresh and simulate once each morning.
+- Run again after projections, injuries, trades, or rosters change.
+- In the offseason, run only when an input changes.
+- Do not rerun unchanged inputs. A fixed seed produces the same result from the same snapshots.
+
+For a casual league, 5,000 simulations is a good hosted default. The approximate statistical uncertainty below is the 95% margin for an outcome whose true probability is near 50%, where Monte Carlo estimates are least precise:
+
+| Simulations | Approximate margin |
+| ---: | ---: |
+| 150 | +/- 8 percentage points |
+| 1,000 | +/- 3 percentage points |
+| 5,000 | +/- 1.4 percentage points |
+| 10,000 | +/- 1 percentage point |
+
+A representative synthetic benchmark took about 1-2 seconds for 150 simulations, 8 seconds for 1,000, and 80 seconds for 10,000 on a development machine. These are directional figures, not production guarantees. A scheduled 5,000- or 10,000-simulation job should still be inexpensive enough for the free allowance of a hobby-scale CI service, while website visits only download the generated JSON.
+
+Before rewriting the simulation in Rust, optimize the existing Python path:
+
+- Load and parse matchup snapshots once per run instead of once per simulated season.
+- Precompute immutable per-player distribution parameters.
+- Track running count, sum, minimum, and maximum values instead of retaining every score when plots are not requested.
+- Import data-refresh and plotting dependencies only for commands that use them.
+
+Consider extracting the simulation kernel into Rust only if users eventually need uncached, interactive scenarios and profiling shows that optimized Python cannot meet the latency target. Rust compiled to WebAssembly could then run in the browser while preserving static hosting.
+
+### Current in-season limitation
+
+The simulator currently uses Sleeper matchup snapshots to determine pairings, but it starts every simulated season at 0-0 and does not incorporate completed matchup scores or current standings. Frequent in-season recomputation will not produce true rest-of-season playoff odds until completed weeks are preserved and only future weeks are simulated.
+
 ## Checks
 
 ```bash
